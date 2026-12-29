@@ -45,7 +45,7 @@ let
         { path = "/var/lib/state/syncthing"; mode = "0755"; user = "root"; group = "root"; }
         { path = "/var/lib/state/syncthing/config"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/syncthing/versions"; mode = "0750"; user = "1000"; group = "1000"; }
-        { path = "/var/lib/state/opdshelf"; mode = "0750"; user = "1000"; group = "1000"; }
+        { path = "/var/lib/state/calibre"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/beszel"; mode = "0750"; user = "root"; group = "root"; }
         { path = "/var/lib/state/navidrome"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/collectors"; mode = "0750"; user = "1000"; group = "1000"; }
@@ -351,6 +351,8 @@ in
         throw "storage check failed: agent uid 967 tmpfiles rule"
       else if !(hasRule "d /var/lib/state/beszel 0750 root root") then
         throw "storage check failed: beszel root tmpfiles rule"
+      else if !(hasRule "d /var/lib/state/calibre 0750 1000 1000") then
+        throw "storage check failed: calibre state tmpfiles rule"
       else if !(hasRule "d /var/lib/cache/immich/media 0750 1000 1000") then
         throw "storage check failed: cache target tmpfiles rule"
       else if !(hasRule "A+ /var/srv/photos") || !(hasRule "u:967:rX") then

@@ -376,7 +376,7 @@
         "type": "github"
       }
     },
-    "nixpkgs-opdshelf": {
+    "nixpkgs-calibre": {
       "locked": {
         "lastModified": 1798263493,
         "narHash": "sha256-Xzd94Vb2UCVgPn2bCJ3LAsga+oRiIb8/d8sUdNqcZNY=",
@@ -471,11 +471,11 @@
         "nixpkgs-agent-coding": "nixpkgs-agent-coding",
         "nixpkgs-agent-gateway": "nixpkgs-agent-gateway",
         "nixpkgs-beszel": "nixpkgs-beszel",
+        "nixpkgs-calibre": "nixpkgs-calibre",
         "nixpkgs-collectors": "nixpkgs-collectors",
         "nixpkgs-immich": "nixpkgs-immich",
         "nixpkgs-inference": "nixpkgs-inference",
         "nixpkgs-navidrome": "nixpkgs-navidrome",
-        "nixpkgs-opdshelf": "nixpkgs-opdshelf",
         "nixpkgs-syncthing": "nixpkgs-syncthing",
         "nixpkgs-wallpapers": "nixpkgs-wallpapers",
         "nixpkgs-warpgate": "nixpkgs-warpgate",

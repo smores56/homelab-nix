@@ -55,7 +55,8 @@ Services run one per microVM via [microvm.nix](https://github.com/microvm-nix/mi
 on QEMU, not in containers. Guest groups planned for **Phase 2+**:
 
 - **Services:** Immich (server, ML, Postgres, Valkey), Navidrome, Syncthing,
-  Beszel, web/books/wallpapers, and Warpgate with the agent-access page.
+  Beszel, Calibre-Web Automated, wallpapers, and Warpgate with the
+  agent-access page.
 - **Agents:** coding, assistant, gateway, inference (owns the GPU through
   VFIO), and outbound-only collectors.
 

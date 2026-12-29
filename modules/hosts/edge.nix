@@ -27,7 +27,7 @@
           cacheUpstream = "https://cache.stonecat-jazz.ts.net";
           guestUpstreams = {
             "photos.sammohr.dev" = "https://immich.stonecat-jazz.ts.net";
-            "opds.sammohr.dev" = "https://opds.stonecat-jazz.ts.net";
+            "calibre.sammohr.dev" = "https://calibre.stonecat-jazz.ts.net";
             "wallpapers.sammohr.dev" = "https://wallpapers.stonecat-jazz.ts.net";
           };
         };

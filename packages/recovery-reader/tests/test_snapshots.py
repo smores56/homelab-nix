@@ -136,13 +136,13 @@ class ViewPathTests(unittest.TestCase):
             "/files",
             "/repo-archive",
             "/new-group",
-            "/lib/opdshelf",
+            "/lib/calibre",
             "/lib/immich/postgres",
-            "/lib/state/opdshelf",
+            "/lib/state/calibre",
             "/lib/state/immich/postgres",
             "/var/srv/photos/.zfs/snapshot/r2",
             "/var/lib/immich/postgres/.zfs/snapshot/hdd",
-            "/var/lib/state/opdshelf/.zfs/snapshot/hdd",
+            "/var/lib/state/calibre/.zfs/snapshot/hdd",
         ):
             with self.subTest(old=old):
                 self.assertIsNone(view_path(old))

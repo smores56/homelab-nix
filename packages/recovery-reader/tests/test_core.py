@@ -58,14 +58,14 @@ SNAPSHOTS = [
         "short_id": "ffffffff",
         "time": "2026-11-30T00:00:00Z",
         "tags": ["unit:books", "verified"],
-        "paths": ["/raw/books", "/state/opdshelf"],
+        "paths": ["/raw/books", "/state/calibre"],
     },
     {
         "id": "e" * 64,
         "short_id": "eeeeeeee",
         "time": "2026-11-30T00:00:00Z",
         "tags": ["unit:legacy", "verified"],
-        "paths": ["/photos", "/lib/opdshelf"],
+        "paths": ["/photos", "/lib/calibre"],
     },
     {
         "id": "0" * 64,
@@ -226,7 +226,7 @@ class CoreTests(unittest.TestCase):
             str(self.reader.mnt / "ids" / "bbbbbbbb" / "state" / "immich"),
         )
         self.assertEqual(
-            sorted(child.name for child in state.iterdir()), ["agent", "immich", "opdshelf"]
+            sorted(child.name for child in state.iterdir()), ["agent", "calibre", "immich"]
         )
 
     def test_a_legacy_snapshot_path_is_not_linked(self) -> None:
@@ -237,8 +237,8 @@ class CoreTests(unittest.TestCase):
             str(self.reader.mnt / "ids" / "ffffffff" / "raw" / "books"),
         )
         self.assertEqual(
-            os.readlink(view / "state" / "opdshelf"),
-            str(self.reader.mnt / "ids" / "ffffffff" / "state" / "opdshelf"),
+            os.readlink(view / "state" / "calibre"),
+            str(self.reader.mnt / "ids" / "ffffffff" / "state" / "calibre"),
         )
         self.assertFalse((view / "var").exists())
         self.assertFalse((view / "lib").exists())

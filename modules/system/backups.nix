@@ -167,7 +167,7 @@ let
           ];
         };
         books = {
-          sources = [ "/raw/books" "/state/opdshelf" ];
+          sources = [ "/raw/books" "/state/calibre" ];
         };
         beszel = {
           sources = [ "/state/beszel" ];
@@ -473,7 +473,7 @@ let
           ];
         };
         books = {
-          sources = [ "/raw/books" "/state/opdshelf" ];
+          sources = [ "/raw/books" "/state/calibre" ];
           roots = [
             "raw"
             "state"

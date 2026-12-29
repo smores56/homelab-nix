@@ -27,6 +27,8 @@
               )
             );
           egressGuests = [
+            # Metadata providers, cover downloads and release checks.
+            "calibre"
             "immich"
             "syncthing"
             "agent-gateway"
@@ -103,7 +105,7 @@
 
           homelab.tailscaleServe.routes = [
             {
-              service = "svc:opds";
+              service = "svc:calibre";
               target = "http://10.0.0.7:8083";
             }
             {
