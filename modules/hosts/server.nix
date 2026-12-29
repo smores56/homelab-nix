@@ -13,6 +13,7 @@
       gpu-host
       tailscale-serve
       cache
+      server-hardware
     ]) ++ [
       { networking.hostName = "smortress"; }
       (
