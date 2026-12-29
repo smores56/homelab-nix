@@ -38,6 +38,21 @@ let
   guestModule =
     { lib, pkgs, ... }:
     {
+      microvm.shares = [
+        {
+          proto = "virtiofs";
+          tag = "files";
+          source = "/var/srv/files";
+          mountPoint = "/srv/files";
+        }
+        {
+          proto = "virtiofs";
+          tag = "state";
+          source = "/var/lib/state/syncthing";
+          mountPoint = "/var/lib/state/syncthing";
+        }
+      ];
+
       services.syncthing = {
         enable = true;
         user = "syncthing";

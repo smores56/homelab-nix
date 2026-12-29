@@ -9,6 +9,16 @@ let
   guestModule =
     { lib, ... }:
     {
+      microvm.shares = [
+        {
+          proto = "virtiofs";
+          tag = "wallpapers";
+          source = "/var/srv/wallpapers";
+          mountPoint = "/srv/wallpapers";
+          readOnly = true;
+        }
+      ];
+
       services.caddy = {
         enable = true;
         enableReload = false;
@@ -38,7 +48,11 @@ in
     (lib.mkIf (inputs ? nixpkgs-wallpapers) {
       guests.wallpapers = {
         inherit address port;
-        domain = "wallpapers.example.com";
+        domain = "wallpapers.sammohr.dev";
+        # The share is owned by uid/gid 1000 and Caddy itself is pinned to
+        # that id; no separate guest-named account is needed.
+        user = null;
+        group = null;
         module = guestModule;
       };
     })

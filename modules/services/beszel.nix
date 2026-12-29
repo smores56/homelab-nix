@@ -13,6 +13,21 @@ let
   hubGuestModule =
     { lib, ... }:
     {
+      microvm.shares = [
+        {
+          proto = "virtiofs";
+          tag = "state";
+          source = "/var/lib/state/beszel";
+          mountPoint = "/var/lib/state/beszel";
+        }
+        {
+          proto = "virtiofs";
+          tag = "socket";
+          source = "/var/lib/cache/beszel-socket";
+          mountPoint = "/beszel_socket";
+        }
+      ];
+
       services.beszel.hub = {
         enable = true;
         host = "0.0.0.0";
@@ -84,6 +99,10 @@ in
     (lib.mkIf (inputs ? nixpkgs-beszel) {
       guests.beszel = {
         inherit address port;
+        # The hub runs as root and the share is root-owned; no guest-named
+        # uid 1000 account is needed.
+        user = null;
+        group = null;
         module = hubGuestModule;
       };
     })

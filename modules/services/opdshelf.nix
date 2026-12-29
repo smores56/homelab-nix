@@ -18,6 +18,21 @@ let
   guestModule =
     { lib, pkgs, ... }:
     {
+      microvm.shares = [
+        {
+          proto = "virtiofs";
+          tag = "books";
+          source = "/var/srv/books";
+          mountPoint = "/srv/books";
+        }
+        {
+          proto = "virtiofs";
+          tag = "state";
+          source = "/var/lib/state/opdshelf";
+          mountPoint = "/var/lib/state/opdshelf";
+        }
+      ];
+
       users.groups.opdshelf.gid = 1000;
       users.users.opdshelf = {
         isSystemUser = true;
@@ -85,7 +100,7 @@ in
     (lib.mkIf (inputs ? nixpkgs-opdshelf) {
       guests.opdshelf = {
         inherit address port;
-        domain = "opds.example.com";
+        domain = "opds.sammohr.dev";
         module = guestModule;
       };
     })

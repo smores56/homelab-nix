@@ -5,6 +5,22 @@ let
   guestModule =
     { lib, ... }:
     {
+      microvm.shares = [
+        {
+          proto = "virtiofs";
+          tag = "music";
+          source = "/var/srv/music";
+          mountPoint = "/srv/music";
+          readOnly = true;
+        }
+        {
+          proto = "virtiofs";
+          tag = "state";
+          source = "/var/lib/state/navidrome";
+          mountPoint = "/var/lib/state/navidrome";
+        }
+      ];
+
       services.navidrome = {
         enable = true;
         settings = {
