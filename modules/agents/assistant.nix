@@ -210,13 +210,13 @@ let
         uid = lib.mkOption {
           type = lib.types.ints.between 1 65535;
           default = 967;
-          description = "Assistant uid; keep 967 to match the state dataset.";
+          description = "Assistant uid; keep 967 to match the state directory.";
         };
 
         gid = lib.mkOption {
           type = lib.types.ints.between 1 65535;
           default = 967;
-          description = "Assistant gid; keep 967 to match the state dataset.";
+          description = "Assistant gid; keep 967 to match the state directory.";
         };
 
         createUser = lib.mkOption {

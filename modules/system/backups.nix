@@ -2,51 +2,66 @@
 let
   lib = inputs.nixpkgs.lib;
 
+  rootMounts = {
+    raw = "/var/srv";
+    state = "/var/lib/state";
+    cache = "/var/lib/cache";
+  };
+
   mkSnapshotScript =
-    pkgs: zfsPackage:
+    pkgs:
     pkgs.writeShellApplication {
       name = "restic-snapshot";
       runtimeInputs = [
         pkgs.coreutils
-        pkgs.util-linux
+        pkgs.btrfs-progs
       ];
       text = ''
-        zfs_bin=${lib.escapeShellArg "${zfsPackage}/sbin/zfs"}
-        umount_bin=${lib.escapeShellArg "${pkgs.util-linux}/bin/umount"}
+        btrfs_bin=${lib.escapeShellArg "${pkgs.btrfs-progs}/bin/btrfs"}
+        snapshot_root=/.snapshots
 
-        if [[ $# -lt 2 ]]; then
-          echo "usage: restic-snapshot {prepare|cleanup} <snapshot> <dataset>..." >&2
+        if [[ $# -lt 4 || $(( ($# - 2) % 2 )) -ne 0 ]]; then
+          echo "usage: restic-snapshot {prepare|cleanup} <snapshot> <name> <mountpoint>..." >&2
           exit 2
         fi
 
         action=$1
         snapshot=$2
         shift 2
+        snapshot_dir="$snapshot_root/$snapshot"
 
         remove_snapshot() {
-          local dataset=$1
-          local full="''${dataset}@''${snapshot}"
-          local mountpoint=""
-          mountpoint=$("$zfs_bin" get -H -o value mountpoint "$dataset" 2>/dev/null || true)
-          if [[ -n "$mountpoint" && "$mountpoint" != "legacy" && "$mountpoint" != "none" && "$mountpoint" != "-" ]]; then
-            "$umount_bin" "$mountpoint/.zfs/snapshot/$snapshot" >/dev/null 2>&1 || true
-          fi
-          if "$zfs_bin" list -H -t snapshot -o name "$full" >/dev/null 2>&1; then
-            "$zfs_bin" destroy "$full" >/dev/null 2>&1 || "$zfs_bin" destroy -d "$full" >/dev/null 2>&1 || true
+          local name=$1
+          local path="$snapshot_dir/$name"
+          if "$btrfs_bin" subvolume show "$path" >/dev/null 2>&1; then
+            "$btrfs_bin" subvolume delete "$path"
           fi
         }
 
         case "$action" in
           prepare)
-            for dataset in "$@"; do
-              remove_snapshot "$dataset"
-              "$zfs_bin" snapshot "''${dataset}@''${snapshot}"
+            # Drop leftovers from an interrupted run, then snapshot each
+            # live subvolume read-only under /.snapshots for bind mounts.
+            args=("$@")
+            for ((i = 0; i < ''${#args[@]}; i += 2)); do
+              remove_snapshot "''${args[i]}"
+            done
+            mkdir -p "$snapshot_dir"
+            chmod 0700 "$snapshot_dir"
+            for ((i = 0; i < ''${#args[@]}; i += 2)); do
+              name="''${args[i]}"
+              mountpoint="''${args[i + 1]}"
+              "$btrfs_bin" subvolume snapshot -r "$mountpoint" "$snapshot_dir/$name"
             done
             ;;
           cleanup)
-            for dataset in "$@"; do
-              remove_snapshot "$dataset"
+            args=("$@")
+            for ((i = 0; i < ''${#args[@]}; i += 2)); do
+              remove_snapshot "''${args[i]}"
             done
+            if [[ -d "$snapshot_dir" ]]; then
+              rmdir "$snapshot_dir"
+            fi
             ;;
           *)
             echo "restic-snapshot: unknown action: $action" >&2
@@ -133,8 +148,7 @@ let
     { config, lib, pkgs, ... }:
     let
       cfg = config.homelab.backups;
-      zfs = config.boot.zfs.package;
-      snapshotScript = mkSnapshotScript pkgs zfs;
+      snapshotScript = mkSnapshotScript pkgs;
       pageScript = mkPageScript pkgs config.systemd.package;
 
       targets = {
@@ -218,25 +232,24 @@ let
         "/state/agent/*/.local/state/mise/**"
         "/state/agent/*/browser-profile/**"
         "/state/agent/*/downloads/**"
-        "/state/zot/blobs/**"
       ];
 
       sourceRoot = source:
         if source == "/raw/immich-media" then
           {
-            dataset = "cache";
+            root = "cache";
             liveMount = "/var/lib/cache";
             relative = "immich/media";
           }
         else if lib.hasPrefix "/raw/" source then
           {
-            dataset = "raw";
+            root = "raw";
             liveMount = "/var/srv";
             relative = lib.removePrefix "/raw/" source;
           }
         else if lib.hasPrefix "/state/" source then
           {
-            dataset = "state";
+            root = "state";
             liveMount = "/var/lib/state";
             relative = lib.removePrefix "/state/" source;
           }
@@ -248,18 +261,20 @@ let
         let
           name = "${unit}-${targetName}";
           snapshotName = "resticprofile-${name}";
+          snapshotRoot = "/.snapshots/${snapshotName}";
           specs = map sourceRoot job.sources;
-          datasets = lib.unique (map (spec: "${cfg.pool}/${spec.dataset}") specs);
+          roots = lib.unique (map (spec: spec.root) specs);
+          snapshotArgs = lib.concatMap (root: [ root rootMounts.${root} ]) roots;
           bindPaths = map (
             source:
             let
               spec = sourceRoot source;
             in
-            "-${spec.liveMount}/.zfs/snapshot/${snapshotName}/${spec.relative}:${source}"
+            "-${snapshotRoot}/${spec.root}/${spec.relative}:${source}"
           ) job.sources;
           excludes = lib.unique (globalExcludes ++ (job.excludes or [ ]));
           liveMounts = lib.unique (map (spec: spec.liveMount) specs);
-          requiredMounts = liveMounts ++ lib.optional (target.mount != null) target.mount;
+          requiredMounts = liveMounts ++ [ "/.snapshots" ] ++ lib.optional (target.mount != null) target.mount;
           cleanupMounts = map (
             mount: "${pkgs.util-linux}/bin/umount ${lib.escapeShellArg mount} >/dev/null 2>&1 || true"
           ) job.sources;
@@ -267,7 +282,7 @@ let
             cleanupMounts
             ++ [
               "${snapshotScript}/bin/restic-snapshot cleanup ${
-                lib.escapeShellArgs ([ snapshotName ] ++ datasets)
+                lib.escapeShellArgs ([ snapshotName ] ++ snapshotArgs)
               }"
             ]
           );
@@ -313,7 +328,7 @@ let
               RandomizedDelaySec = "900";
             };
             backupPrepareCommand = "${snapshotScript}/bin/restic-snapshot prepare ${
-              lib.escapeShellArgs ([ snapshotName ] ++ datasets)
+              lib.escapeShellArgs ([ snapshotName ] ++ snapshotArgs)
             }";
             backupCleanupCommand = cleanupCommand;
           };
@@ -394,12 +409,6 @@ let
             How long Restic waits for a repository lock. This carries over the
             resticprofile `--lock-wait 4h` setting as Restic's `--retry-lock`.
           '';
-        };
-
-        pool = lib.mkOption {
-          type = lib.types.str;
-          default = "tank";
-          description = "ZFS pool holding the raw and state datasets.";
         };
       };
 
@@ -562,7 +571,6 @@ let
         "/state/agent/*/.local/state/mise/**"
         "/state/agent/*/browser-profile/**"
         "/state/agent/*/downloads/**"
-        "/state/zot/blobs/**"
       ];
 
       failures = lib.flatten (
@@ -608,31 +616,24 @@ let
               svc = c.systemd.services.${backupName};
               timer = c.systemd.timers.${backupName};
               snapshotName = "resticprofile-${name}";
+              snapshotRoot = "/.snapshots/${snapshotName}";
               targetInfo = targets.${target};
-              expectedDatasets = map (root: "tank/${root}") job.roots;
-              escapedPrepare = lib.escapeShellArgs ([ snapshotName ] ++ expectedDatasets);
+              expectedSnapshotArgs = lib.concatMap (root: [ root rootMounts.${root} ]) job.roots;
+              escapedPrepare = lib.escapeShellArgs ([ snapshotName ] ++ expectedSnapshotArgs);
               expectedBind = map (
                 source:
                 let
                   root =
                     if source == "/raw/immich-media" then
-                      { live = "/var/lib/cache"; relative = "immich/media"; }
+                      { name = "cache"; relative = "immich/media"; }
                     else if lib.hasPrefix "/raw/" source then
-                      { live = "/var/srv"; relative = lib.removePrefix "/raw/" source; }
+                      { name = "raw"; relative = lib.removePrefix "/raw/" source; }
                     else
-                      { live = "/var/lib/state"; relative = lib.removePrefix "/state/" source; };
+                      { name = "state"; relative = lib.removePrefix "/state/" source; };
                 in
-                "-${root.live}/.zfs/snapshot/${snapshotName}/${root.relative}:${source}"
+                "-${snapshotRoot}/${root.name}/${root.relative}:${source}"
               ) job.sources;
-              expectedMounts = map (
-                root:
-                if root == "raw" then
-                  "/var/srv"
-                else if root == "cache" then
-                  "/var/lib/cache"
-                else
-                  "/var/lib/state"
-              ) job.roots ++ lib.optional (targetInfo.mount != null) targetInfo.mount;
+              expectedMounts = map (root: rootMounts.${root}) job.roots ++ [ "/.snapshots" ] ++ lib.optional (targetInfo.mount != null) targetInfo.mount;
             in
             [
               {
@@ -796,7 +797,7 @@ in
             }
           ];
         };
-        snapshot = mkSnapshotScript pkgs pkgs.zfs;
+        snapshot = mkSnapshotScript pkgs;
         page = mkPageScript pkgs pkgs.systemd;
       in
       pkgs.runCommand "check-backups" {
@@ -807,6 +808,20 @@ in
       } ''
         test -x ${snapshot}/bin/restic-snapshot
         test -x ${page}/bin/restic-backup-page
+        grep -q 'subvolume snapshot -r' ${snapshot}/bin/restic-snapshot
+        grep -q 'subvolume delete' ${snapshot}/bin/restic-snapshot
+        if grep -Eq '(^|[^[:alnum:]])zfs([^[:alnum:]]|$)' ${snapshot}/bin/restic-snapshot; then
+          echo "restic-snapshot still references zfs" >&2
+          exit 1
+        fi
+        if ${snapshot}/bin/restic-snapshot >/dev/null 2>&1; then
+          echo "restic-snapshot accepted missing arguments" >&2
+          exit 1
+        fi
+        if ${snapshot}/bin/restic-snapshot bogus snap raw /var/srv >/dev/null 2>&1; then
+          echo "restic-snapshot accepted an unknown action" >&2
+          exit 1
+        fi
         printf '%s' ${inputs.nixpkgs.lib.escapeShellArg (checkBackups pkgs host)} > $out
       '';
   };

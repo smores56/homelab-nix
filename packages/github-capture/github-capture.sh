@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Capture the GitHub account into the `github` dataset.
+# Capture the GitHub account into the `github` directory.
 #
 # github-backup does the capture; this driver owns what the tool does not: the
-# dataset must be a real mount, the PAT must stay out of git's configuration and
+# directory must be on a real mount, the PAT must stay out of git's configuration and
 # out of every argv, and a green exit is not a capture -- the tool exits 0 when
 # a clone fails and only logs the repository it skipped.
 #
@@ -12,7 +12,7 @@ set -euo pipefail
 umask 077
 
 root=${GITHUB_CAPTURE_ROOT:-/var/srv/github}
-# The raw root is the ZFS mount; the archive is a directory inside it.
+# The raw root is the raw btrfs subvolume mount; the archive is a directory inside it.
 raw_root=${GITHUB_CAPTURE_RAW_ROOT:-/var/srv}
 out=$root/github
 manifest=$out/manifest.json
@@ -29,9 +29,10 @@ fail() {
   exit 1
 }
 
-# Exact field-5 match, like zfs-ready: a directory that merely exists at the
-# mountpoint is how the archive would be written into the root filesystem while
-# the dataset is unmounted, and Restic would then back up the wrong tree.
+# Exact field-5 match, like the old zfs-ready guard: a directory that merely
+# exists at the mountpoint is how the archive would be written into the root
+# filesystem while the subvolume is unmounted, and Restic would back up the
+# wrong tree.
 is_mountpoint() {
   [[ -r $mountinfo ]] || return 1
   awk -v p="$1" '$5 == p { found = 1 } END { exit !found }' "$mountinfo"
@@ -40,9 +41,8 @@ is_mountpoint() {
 [[ -n $tool ]] || fail "GITHUB_CAPTURE_PATH is unset; the wrapper must point at the packaged tool"
 [[ -x $tool ]] || fail "$tool is not executable"
 
-# Before T4 the archive is its own dataset mount; after it the group is a
-# directory inside the raw root and that root is the mount that keeps the write
-# off the root filesystem.
+# The archive may be its own mount or a directory inside the raw root; that
+# mount point keeps the write off the root filesystem.
 if ! is_mountpoint "$root" &&
   ! { [[ $root == "$raw_root"/* ]] && is_mountpoint "$raw_root"; }; then
   fail "$root is not a mountpoint and $raw_root is not a mountpoint; refusing to capture into the root filesystem"
@@ -51,11 +51,11 @@ if ! read -r root_uid root_gid root_mode < <("$stat_bin" -c '%u %g %a' -- "$root
   [[ -z ${root_mode:-} ]]; then
   fail "cannot read the ownership of $root"
 fi
-# A mount entry says the kernel has the dataset mounted, not that the capture
-# may use it. Root is refused because a root-owned dataset means something
-# upstream went wrong, and the service must not write root-owned files.
+# A mount entry says the kernel has the filesystem mounted, not that the capture
+# may use it. Root is refused because a root-owned archive directory means
+# something upstream went wrong, and the service must not write root-owned files.
 if ((root_uid == 0)); then
-  fail "$root is owned by root; the capture runs as the dataset's owner and nothing under it may be root's"
+  fail "$root is owned by root; the capture runs as the directory's owner and nothing under it may be root's"
 fi
 if ! ((8#$root_mode & 0200)); then
   fail "$root is not writable by its owner uid $root_uid, the account the capture runs as"
@@ -137,9 +137,9 @@ if [[ -n $skipped ]]; then
 fi
 
 # A failed git command is the one failure the tool leaves no other trace of: it
-# prints the command and its exit code and keeps going. A fetch that hit the
-# dataset's quota or lost the connection leaves a valid repository whose head
-# simply stopped moving, so every such line fails the run.
+# prints the command and its exit code and keeps going. A fetch that hit a
+# quota or lost the connection leaves a valid repository whose head simply
+# stopped moving, so every such line fails the run.
 if grep -qE '^git returned [1-9]' "$log"; then
   echo "github-capture: a git command failed during the capture:" >&2
   grep -E '^git returned [1-9]' "$log" >&2
@@ -148,7 +148,7 @@ fi
 
 # A failed clone also leaves a directory, and the tool reports that as success
 # too, so every mirror is asked whether git agrees it is one. The check runs as
-# the dataset owner with no global/system git config and emits name, head and
+# the directory owner with no global/system git config and emits name, head and
 # ref count as tab-separated rows; an invalid mirror exits non-zero and its
 # message is shown to the operator.
 verify_script='

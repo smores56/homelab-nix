@@ -102,13 +102,13 @@ let
         uid = lib.mkOption {
           type = lib.types.ints.between 1 65535;
           default = 1000;
-          description = "Collector uid; keep 1000 to match the data and state datasets.";
+          description = "Collector uid; keep 1000 to match the data and state directories.";
         };
 
         gid = lib.mkOption {
           type = lib.types.ints.between 1 65535;
           default = 1000;
-          description = "Collector gid; keep 1000 to match the data and state datasets.";
+          description = "Collector gid; keep 1000 to match the data and state directories.";
         };
 
         createUser = lib.mkOption {

@@ -12,13 +12,13 @@
 #   /var/lib/cache/immich/ml-cache    /var/lib/cache/immich/ml-cache (virtiofs, rw)
 #   /var/lib/cache/immich/valkey      /var/lib/cache/immich/valkey   (virtiofs, rw)
 #
-# Host datasets: tank/raw at /var/srv (photos in /var/srv/photos, owner
-# smores:smores 0750 with ACL u:1000:rwX), tank/state at /var/lib/state
+# Host btrfs subvolumes: raw at /var/srv (photos in /var/srv/photos, owner
+# smores:smores 0750 with ACL u:1000:rwX), state at /var/lib/state
 # (immich state tree, top-level uid 1000, postgres/dumps uid 71), and
-# tank/cache at /var/lib/cache (immich/media, ml-cache and valkey owned
-# 1000:1000). The photos backup unit also snapshots tank/cache and bind-mounts
-# immich/media at /raw/immich-media, so upload, profile and backup folders are
-# covered together with /raw/photos and /state/immich.
+# cache at /var/lib/cache (immich/media, ml-cache and valkey owned
+# 1000:1000). The photos backup unit also snapshots the cache subvolume and
+# bind-mounts immich/media at /raw/immich-media, so upload, profile and backup
+# folders are covered together with /raw/photos and /state/immich.
 #
 # Inner paths in the guest:
 #   /data              IMMICH_MEDIA_LOCATION (host /var/lib/cache/immich/media)

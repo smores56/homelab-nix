@@ -3,8 +3,8 @@
 # maps each guest name to inputs."nixpkgs-<name>".
 #
 # The hub is the `beszel` guest. The host-level agent monitors the server
-# itself (systemd units, SMART, ZFS), so it is exposed as the NixOS feature
-# module `beszel-agent` for the server host to compose.
+# itself (systemd units, SMART, filesystems), so it is exposed as the NixOS
+# feature module `beszel-agent` for the server host to compose.
 { inputs, lib, ... }:
 let
   address = "10.0.0.6";
@@ -72,8 +72,9 @@ let
         };
       };
 
-      # The agent reads host ZFS, SMART and systemd state and the old unit ran
-      # as root with these cache paths. Keep root and explicit state paths.
+      # The agent reads host SMART, filesystem and systemd state and the old
+      # unit ran as root with these cache paths. Keep root and explicit state
+      # paths.
       systemd.services.beszel-agent = {
         serviceConfig = {
           DynamicUser = lib.mkForce false;

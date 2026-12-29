@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fetch one SimpleFIN AccountSet and write the raw provider JSON, normalized
-# JSON/CSV transactions and the hledger journal into the finance dataset.
+# JSON/CSV transactions and the hledger journal into the finance directory.
 # This is a single-file stdlib script so the guest Python can run it without a
 # custom image; hledger itself checks the journal in finance.service.
 set -euo pipefail

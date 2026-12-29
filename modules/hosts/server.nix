@@ -234,6 +234,10 @@
             }
           ];
           homelab.base = {
+            # The live server user is 1001:1001 (the laptop stays 1000:1000);
+            # restored raw/home files and ACLs depend on this.
+            users.smores.uid = 1001;
+            users.smores.gid = 1001;
             users.smores.authorizedKeys = [
               "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBCJSfpDlTHnr5KOVXdZSDb5zT+Ak8zVDw0AVBJFZ6DHxHvFJ+6R2sUquzxuZITISySF1qEVZ60g7D5zrK7nzIC4dFO3LsjwXzK78uoE0D0gIH2EMi9mcoITWoIpMpVKZ4w== smores@smortress"
             ];
@@ -246,6 +250,17 @@
               "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIH3NQmYJwyzwInxR4DwFoOygNi8QYTtuKpRIoVSxhVD6AAAABHNzaDo= smores-sudo-key3"
             ];
           };
+
+          assertions = [
+            {
+              assertion =
+                config.users.users.smores.uid == 1001
+                && config.users.groups.smores.gid == 1001
+                && config.homelab.base.users.smores.uid == 1001
+                && config.homelab.base.users.smores.gid == 1001;
+              message = "smortress: smores must stay 1001:1001; restored raw/home ownership depends on it (coding 1000, assistant 967).";
+            }
+          ];
         }
       )
     ];

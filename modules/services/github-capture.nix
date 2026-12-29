@@ -1,6 +1,6 @@
-# Weekly GitHub capture into /var/srv/github as the dataset owner. The package
-# wraps nixpkgs' github-backup with a credential-stripping git shim, askpass
-# helper and the dataset/manifest guards; the token comes from the host's
+# Weekly GitHub capture into /var/srv/github as the raw directory owner. The
+# package wraps nixpkgs' github-backup with a credential-stripping git shim,
+# askpass helper and the mount/manifest guards; the token comes from the host's
 # systemd credential file and never appears in argv or .git/config.
 { inputs, config, lib, ... }:
 let
@@ -27,7 +27,7 @@ in
         root = lib.mkOption {
           type = lib.types.str;
           default = "/var/srv/github";
-          description = "Dataset directory holding the archive (owner smores).";
+          description = "Raw directory holding the archive (owner smores).";
         };
         rawRoot = lib.mkOption {
           type = lib.types.str;
@@ -50,7 +50,7 @@ in
         user = lib.mkOption {
           type = lib.types.str;
           default = "smores";
-          description = "Service user, which must own the dataset.";
+          description = "Service user, which must own the raw directory.";
         };
         group = lib.mkOption {
           type = lib.types.str;
@@ -138,7 +138,7 @@ in
       require = cond: message: if cond then null else message;
       errors = lib.filter (x: x != null) [
         (require (svc.serviceConfig.Type == "oneshot") "github-capture service must be oneshot")
-        (require (svc.serviceConfig.User == "smores" && svc.serviceConfig.Group == "smores") "github-capture must run as the dataset owner")
+        (require (svc.serviceConfig.User == "smores" && svc.serviceConfig.Group == "smores") "github-capture must run as the raw directory owner")
         (require (svc.serviceConfig.LoadCredential == [ "github-token:/run/secrets/host-jobs-github-token" ]) "github-capture credential is wrong")
         (require (svc.serviceConfig.TimeoutStartSec == 21600) "github-capture timeout must be six hours")
         (require svc.serviceConfig.NoNewPrivileges "github-capture NoNewPrivileges is missing")

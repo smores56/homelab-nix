@@ -93,4 +93,6 @@ public, because the cache can serve any path built from this repo.
 
 - [Architecture](docs/architecture.md) — repo pattern, microVMs, updates,
   secrets, cache, and current phase status.
+- [Server install and restore](docs/server-install-restore.md) — all-btrfs
+  layout, temporary copy, install, restore map and verification.
 - [Contributor and agent rules](AGENTS.md) — scope, workflow and gate.

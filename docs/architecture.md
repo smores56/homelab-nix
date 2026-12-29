@@ -26,8 +26,8 @@ describes one feature everywhere it applies and contributes to
 
 - **One service is one file.** A file
   such as `modules/services/immich.nix` declares its `guests.immich` options
-  (address, port, optional domain, service module) and its storage snapshot
-  rule together. `modules/guests.nix` turns each guest declaration into a
+  (address, port, optional domain, service module) and its storage directories
+  together. `modules/guests.nix` turns each guest declaration into a
   guest NixOS configuration, the server's firewall rule and VM entry, and
   the edge's Caddy virtual host. Adding a service means adding its file and
   its nixpkgs pin; removing it means deleting them.
@@ -183,8 +183,10 @@ and backups, the edge proxy and recovery reader, the access stack, the
 collectors, desktop configuration and GUI apps on the laptop, per-host SOPS
 files, host secret declarations, and the Harmonia store cache.
 
-**Phase 3 (next):** prove disk unlock, GPU passthrough and restored backups
-in VMs or on test hardware, rehearse the edge install, and verify comin's
+**Phase 3 (next):** prove the all-btrfs server image, restored backups and
+Tailscale services in VMs, rehearse the edge install, and verify comin's
 reboot reporting; then move the laptop, server and edge to NixOS in that
-order. Hourly ZFS snapshots, one dataset per service, Gatus probes, and
-deploy-rs for risky edge changes come later.
+order. Server Tang+TPM unlock and GPU passthrough are proven on the real 980
+during the Phase 5 cutover. Server storage is one btrfs filesystem inside one
+LUKS container, with transient per-backup snapshots; there are no hourly
+snapshots. Gatus probes and deploy-rs for risky edge changes come later.

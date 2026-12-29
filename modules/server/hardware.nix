@@ -1,9 +1,14 @@
-{ inputs, lib, ... }:
+  { inputs, lib, ... }:
 let
   hardwareModule =
-    { config, lib, ... }:
+    { config, lib, pkgs, ... }:
     let
       cfg = config.homelab.server.hardware;
+      disk980 = "/dev/disk/by-id/nvme-Samsung_SSD_980_PRO_1TB_S5P2NG0NC04320K";
+      rootOptions = [
+        "compress=zstd"
+        "noatime"
+      ];
     in
     {
       imports = [ inputs.disko.nixosModules.disko ];
@@ -11,32 +16,20 @@ let
       options.homelab.server.hardware = {
         systemDisk = lib.mkOption {
           type = lib.types.str;
-          default = "/dev/disk/by-id/nvme-Samsung_SSD_970_EVO_1TB_S5H9NS0NA57329Z";
+          default = disk980;
           description = ''
-            The repurposed Samsung 970 EVO system disk. Disko partitions only
-            this disk; the old 980 PRO holding the LUKS data partition and ZFS
-            pool is never named here.
-          '';
-        };
-        dataDevice = lib.mkOption {
-          type = lib.types.str;
-          default = "/dev/disk/by-partlabel/luks-data";
-          description = "The existing data LUKS partition on the old 980 disk.";
-        };
-        dataKeyFile = lib.mkOption {
-          type = lib.types.str;
-          default = "/etc/luks/data";
-          description = ''
-            Root-only keyfile copied from the old root filesystem to unlock the
-            data LUKS partition in stage 2. The key is never in the Nix store.
+            The Samsung 980 PRO system disk. The old Fedora CoreOS system and
+            its ZFS pool are wiped; the 970 (`restic-ssd`) and the 5 TB HDD
+            (`restic-hdd`) are never named by disko.
           '';
         };
       };
 
       config = {
-        # UEFI server: systemd-boot on the 970's ESP and a LUKS btrfs root.
-        # Installation asks for the offline recovery passphrase; the Clevis
-        # Tang+TPM token is added to the new disk header after installation.
+        # UEFI server: systemd-boot on the 980's ESP and one LUKS container
+        # holding one btrfs filesystem. Root and data are subvolumes, not
+        # separate partitions; the ESP stays unencrypted because UEFI reads
+        # the kernel and initrd from it.
         disko.devices.disk.main = {
           type = "disk";
           device = cfg.systemDisk;
@@ -68,24 +61,31 @@ let
                     subvolumes = {
                       "/root" = {
                         mountpoint = "/";
-                        mountOptions = [
-                          "compress=zstd"
-                          "noatime"
-                        ];
+                        mountOptions = rootOptions;
                       };
                       "/home" = {
                         mountpoint = "/var/home";
-                        mountOptions = [
-                          "compress=zstd"
-                          "noatime"
-                        ];
+                        mountOptions = rootOptions;
                       };
                       "/nix" = {
                         mountpoint = "/nix";
-                        mountOptions = [
-                          "compress=zstd"
-                          "noatime"
-                        ];
+                        mountOptions = rootOptions;
+                      };
+                      "/raw" = {
+                        mountpoint = "/var/srv";
+                        mountOptions = rootOptions;
+                      };
+                      "/state" = {
+                        mountpoint = "/var/lib/state";
+                        mountOptions = rootOptions;
+                      };
+                      "/cache" = {
+                        mountpoint = "/var/lib/cache";
+                        mountOptions = rootOptions;
+                      };
+                      "/snapshots" = {
+                        mountpoint = "/.snapshots";
+                        mountOptions = rootOptions;
                       };
                     };
                   };
@@ -112,18 +112,12 @@ let
           "igc"
         ];
 
-        # The data partition is unlocked in stage 2 from the root-held keyfile
-        # with nofail, matching the existing layout; never format it here.
-        environment.etc."crypttab".text = ''
-          data ${cfg.dataDevice} ${cfg.dataKeyFile} luks,discard,nofail
-        '';
-        systemd.tmpfiles.rules = [
-          "d /etc/luks 0700 root root -"
+        # Clevis runs from initrd for unlock; these are for binding and
+        # inspecting the LUKS token from stage 2 after installation.
+        environment.systemPackages = [
+          pkgs.clevis
+          pkgs.cryptsetup
         ];
-        systemd.services.zfs-import-tank = {
-          wants = [ "systemd-cryptsetup@data.service" ];
-          after = [ "systemd-cryptsetup@data.service" ];
-        };
       };
     };
 in
@@ -133,15 +127,35 @@ in
   perSystem = { pkgs, ... }:
     let
       c = inputs.self.nixosConfigurations.smortress.config;
-      crypttab = c.environment.etc."crypttab".text or "";
+      btrfsMounts = lib.sort builtins.lessThan (
+        lib.mapAttrsToList (name: _: name) (lib.filterAttrs (_: fs: fs.fsType == "btrfs") c.fileSystems)
+      );
+      hasBtrfsMount = mountpoint: subvol:
+        c.fileSystems.${mountpoint}.fsType == "btrfs"
+        && c.fileSystems.${mountpoint}.device == "/dev/mapper/root"
+        && lib.elem "subvol=${subvol}" c.fileSystems.${mountpoint}.options
+        && lib.elem "compress=zstd" c.fileSystems.${mountpoint}.options
+        && lib.elem "noatime" c.fileSystems.${mountpoint}.options;
       failed = builtins.filter (x: !x.ok) [
         {
-          ok = c.homelab.server.hardware.systemDisk == "/dev/disk/by-id/nvme-Samsung_SSD_970_EVO_1TB_S5H9NS0NA57329Z";
-          msg = "970 EVO system disk";
+          ok = c.homelab.server.hardware.systemDisk == "/dev/disk/by-id/nvme-Samsung_SSD_980_PRO_1TB_S5P2NG0NC04320K";
+          msg = "980 PRO system disk";
         }
         {
-          ok = c.disko.devices.disk.main.device == "/dev/disk/by-id/nvme-Samsung_SSD_970_EVO_1TB_S5H9NS0NA57329Z";
-          msg = "disko must name only the 970";
+          ok = c.disko.devices.disk.main.device == "/dev/disk/by-id/nvme-Samsung_SSD_980_PRO_1TB_S5P2NG0NC04320K";
+          msg = "disko must name the 980";
+        }
+        {
+          ok = builtins.attrNames c.disko.devices.disk == [ "main" ];
+          msg = "disko must define only the 980 disk";
+        }
+        {
+          ok = builtins.attrNames c.disko.devices.disk.main.content.partitions == [ "ESP" "root" ];
+          msg = "disko must define exactly the ESP and root partitions";
+        }
+        {
+          ok = builtins.attrNames c.boot.initrd.luks.devices == [ "root" ];
+          msg = "exactly one initrd LUKS device (root)";
         }
         {
           ok =
@@ -150,23 +164,44 @@ in
           msg = "ESP filesystem";
         }
         {
-          ok =
-            c.fileSystems."/".fsType == "btrfs"
-            && c.fileSystems."/".device == "/dev/mapper/root"
-            && lib.elem "subvol=/root" c.fileSystems."/".options;
+          ok = btrfsMounts == [
+            "/"
+            "/.snapshots"
+            "/nix"
+            "/var/home"
+            "/var/lib/cache"
+            "/var/lib/state"
+            "/var/srv"
+          ];
+          msg = "exact btrfs subvolume mount set";
+        }
+        {
+          ok = hasBtrfsMount "/" "/root";
           msg = "root btrfs subvolume";
         }
         {
-          ok =
-            c.fileSystems."/var/home".fsType == "btrfs"
-            && lib.elem "subvol=/home" c.fileSystems."/var/home".options;
+          ok = hasBtrfsMount "/var/home" "/home";
           msg = "home btrfs subvolume";
         }
         {
-          ok =
-            c.fileSystems."/nix".fsType == "btrfs"
-            && lib.elem "subvol=/nix" c.fileSystems."/nix".options;
+          ok = hasBtrfsMount "/nix" "/nix";
           msg = "nix btrfs subvolume";
+        }
+        {
+          ok = hasBtrfsMount "/var/srv" "/raw";
+          msg = "raw btrfs subvolume";
+        }
+        {
+          ok = hasBtrfsMount "/var/lib/state" "/state";
+          msg = "state btrfs subvolume";
+        }
+        {
+          ok = hasBtrfsMount "/var/lib/cache" "/cache";
+          msg = "cache btrfs subvolume";
+        }
+        {
+          ok = hasBtrfsMount "/.snapshots" "/snapshots";
+          msg = "snapshots btrfs subvolume";
         }
         {
           ok =
@@ -193,24 +228,26 @@ in
           msg = "initrd I225-V driver";
         }
         {
-          ok = lib.hasInfix "data /dev/disk/by-partlabel/luks-data /etc/luks/data luks,discard,nofail" crypttab;
-          msg = "data crypttab entry";
-        }
-        {
-          ok = lib.any (r: lib.hasInfix "/etc/luks" r) c.systemd.tmpfiles.rules;
-          msg = "data key directory";
+          ok = !(c.environment.etc ? "crypttab");
+          msg = "no separate data crypttab entry";
         }
         {
           ok =
-            lib.elem "systemd-cryptsetup@data.service"
-              c.systemd.services.zfs-import-tank.after
-            && lib.elem "systemd-cryptsetup@data.service"
-              c.systemd.services.zfs-import-tank.wants;
-          msg = "ZFS import ordering after data unlock";
+            !c.boot.zfs.enabled
+            && !c.services.sanoid.enable
+            && !(c.systemd.services ? "zfs-import-tank")
+            && !(c.systemd.services ? "zfs-pool-options");
+          msg = "ZFS and sanoid must stay disabled";
         }
         {
           ok = c.boot.loader.systemd-boot.enable;
           msg = "systemd-boot";
+        }
+        {
+          ok =
+            lib.any (p: (p.pname or "") == "clevis") c.environment.systemPackages
+            && lib.any (p: (p.pname or "") == "cryptsetup") c.environment.systemPackages;
+          msg = "stage-2 clevis and cryptsetup packages";
         }
       ];
     in
