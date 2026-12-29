@@ -1,0 +1,20 @@
+version: 2
+
+updates:
+  - package-ecosystem: "nix"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    # One day after release, matching the old mise release-age rule.
+    cooldown:
+      default-days: 1
+    # Each guest has its own nixpkgs pin, so allow enough open bump PRs.
+    open-pull-requests-limit: 20
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    cooldown:
+      default-days: 1
+    open-pull-requests-limit: 20
