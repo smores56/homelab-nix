@@ -16,7 +16,7 @@
     });
   };
   config = {
-    systems = [ "x86_64-linux" "aarch64-darwin" ];
+    systems = [ "x86_64-linux" ];
     flake.nixosConfigurations = lib.mapAttrs (
       name: g:
       inputs."nixpkgs-${name}".lib.nixosSystem {

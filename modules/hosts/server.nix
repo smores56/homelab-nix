@@ -1,12 +1,9 @@
 { inputs, config, ... }:
 {
-  flake.nixosConfigurations.server = inputs.nixpkgs.lib.nixosSystem {
+  flake.nixosConfigurations.smortress = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
-    modules = (with config.flake.modules.nixos; [ base guests storage ]) ++ [
-      {
-        networking.hostName = "server";
-        services.sanoid.enable = true;
-      }
+    modules = (with config.flake.modules.nixos; [ base deploy ]) ++ [
+      { networking.hostName = "smortress"; }
     ];
   };
 }
