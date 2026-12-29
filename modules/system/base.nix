@@ -199,7 +199,10 @@
         };
 
         # Default-drop firewall: only the Tailscale interface gets SSH and
-        # Syncthing; no interface is added to trustedInterfaces.
+        # Syncthing; no interface is added to trustedInterfaces. nftables is
+        # the firewall backend so guest forwarding and desktop extraInputRules
+        # (both nft syntax) are enforced.
+        networking.nftables.enable = lib.mkDefault true;
         networking.firewall = {
           enable = true;
           allowPing = lib.mkDefault false;
@@ -294,6 +297,10 @@
           {
             assertion = lib.all (iface: iface == "lo") config.networking.firewall.trustedInterfaces;
             message = "base: do not trust interfaces other than loopback in networking.firewall.trustedInterfaces.";
+          }
+          {
+            assertion = config.networking.firewall.backend == "nftables";
+            message = "base: the firewall backend must be nftables; the guest and desktop rules use nft syntax.";
           }
         ];
 

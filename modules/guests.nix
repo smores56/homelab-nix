@@ -133,11 +133,26 @@ let
       }) guests;
 
       boot.kernel.sysctl."net.ipv4.ip_forward" = lib.mkDefault 1;
+      networking.nftables.enable = lib.mkDefault true;
+      networking.firewall.filterForward = true;
       networking.firewall.extraForwardRules = lib.concatStrings (
         lib.mapAttrsToList (name: g: ''
           iifname "${config.services.tailscale.interfaceName}" oifname "${interfaceFor name}" ip daddr ${g.address} tcp dport ${toString g.port} accept
         '') guests
       );
+      # Each tap carries exactly one guest; drop spoofed source addresses
+      # before routing so per-source forward/NAT rules cannot be bypassed.
+      networking.nftables.tables.homelab_guest_source = {
+        family = "ip";
+        content = ''
+          chain prerouting {
+            type filter hook prerouting priority raw; policy accept;
+            ${lib.concatStrings (lib.mapAttrsToList (name: g: ''
+              iifname "${interfaceFor name}" ip saddr != ${g.address} drop
+            '') guests)}
+          }
+        '';
+      };
 
       sops.secrets = lib.listToAttrs (
         lib.concatLists (
@@ -305,6 +320,16 @@ let
       throw "guest host check failed: tap route missing"
     else if !(lib.hasInfix "iifname \"tailscale0\" oifname \"${iface.id}\" ip daddr 10.0.0.99 tcp dport 1234 accept" host.networking.firewall.extraForwardRules) then
       throw "guest host check failed: firewall forward rule missing"
+    else if !host.networking.nftables.enable then
+      throw "guest host check failed: nftables disabled"
+    else if host.networking.firewall.backend != "nftables" then
+      throw "guest host check failed: firewall backend is not nftables"
+    else if !host.networking.firewall.filterForward then
+      throw "guest host check failed: forward filter disabled"
+    else if !(host.networking.nftables.tables ? homelab_guest_source) then
+      throw "guest host check failed: guest source table missing"
+    else if !(lib.hasInfix "iifname \"${iface.id}\" ip saddr != 10.0.0.99 drop" host.networking.nftables.tables.homelab_guest_source.content) then
+      throw "guest host check failed: guest source rule missing"
     else if !(host.sops.secrets ? "test-db-password") then
       throw "guest host check failed: sops secret missing"
     else if host.sops.secrets."test-db-password".owner != "microvm" then
@@ -371,6 +396,10 @@ let
       throw "guest actual-host check failed: microvm.vms mismatch"
     else if missingForwardRule != [ ] then
       throw "guest actual-host check failed: forward rules for ${lib.concatStringsSep ", " missingForwardRule}"
+    else if !host.networking.firewall.filterForward then
+      throw "guest actual-host check failed: forward filter disabled"
+    else if !(host.networking.nftables.tables ? homelab_guest_source) then
+      throw "guest actual-host check failed: guest source table missing"
     else if !(lib.all (d: builtins.hasAttr d host.services.caddy.virtualHosts) expectedProxy) then
       throw "guest actual-host check failed: caddy virtual hosts"
     else if failedAssertions != [ ] then
