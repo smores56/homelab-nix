@@ -17,6 +17,15 @@
       (
         { pkgs, lib, config, ... }:
         let
+          smortressSecrets = ../../secrets/smortress.yaml;
+          guestSecret = guest: {
+            sopsFile = smortressSecrets;
+            format = "yaml";
+            owner = "microvm";
+            mode = "0400";
+            restartUnits = [ "microvm@${guest}.service" ];
+          };
+
           tailscaleIface = config.services.tailscale.interfaceName;
           guestIface = name:
             (builtins.head config.microvm.vms.${name}.evaluatedConfig.config.microvm.interfaces).id;
@@ -101,6 +110,55 @@
               RemainAfterExit = true;
               ExecStart = "${lib.getExe' pkgs.coreutils "install"} -D -m 0644 /var/lib/state/agent/coding/.ssh/id_ed25519_warpgate.pub /var/lib/state/warpgate/agent-keys/agent-coding.pub";
             };
+          };
+
+          sops.secrets = {
+            smores-password-hash = {
+              sopsFile = smortressSecrets;
+              format = "yaml";
+              neededForUsers = true;
+            };
+            host-jobs-github-token = {
+              sopsFile = smortressSecrets;
+              format = "yaml";
+              restartUnits = [ "github-capture.service" ];
+            };
+            deploy-notify = {
+              sopsFile = smortressSecrets;
+              format = "yaml";
+            };
+            restic-password = {
+              sopsFile = smortressSecrets;
+              format = "yaml";
+            };
+            restic-r2-environment = {
+              sopsFile = smortressSecrets;
+              format = "yaml";
+            };
+            beszel-agent-key = {
+              sopsFile = smortressSecrets;
+              format = "yaml";
+              restartUnits = [ "beszel-agent.service" ];
+            };
+            beszel-agent-token = {
+              sopsFile = smortressSecrets;
+              format = "yaml";
+              restartUnits = [ "beszel-agent.service" ];
+            };
+            immich-db-password = guestSecret "immich";
+            agent-coding-password = guestSecret "agent-coding";
+            agent-assistant-password = guestSecret "agent-assistant";
+            agent-coding-github-token = guestSecret "agent-gateway";
+            agent-immich-api-key = guestSecret "agent-gateway";
+            agent-tinyfish-api-key = guestSecret "agent-gateway";
+            collectors-fastmail-mail-password = guestSecret "collectors";
+            collectors-fastmail-calendar-password = guestSecret "collectors";
+            collectors-simplefin-access-url = guestSecret "collectors";
+            warpgate-admin-password = guestSecret "warpgate";
+            warpgate-admin-token = guestSecret "warpgate";
+            warpgate-encryption-keys = guestSecret "warpgate";
+            root-access-password-hash = guestSecret "warpgate";
+            root-access-totp-secret = guestSecret "warpgate";
           };
 
           homelab.tailscaleServe.routes = [

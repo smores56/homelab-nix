@@ -13,6 +13,17 @@
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvQsrwP/Tgd4Ih6NPFm+qvfxFirio2KkX/8g1au0RlI"
           ];
         };
+        sops.secrets = {
+          smores-password-hash = {
+            sopsFile = ../../secrets/smorespro.yaml;
+            format = "yaml";
+            neededForUsers = true;
+          };
+          deploy-notify = {
+            sopsFile = ../../secrets/smorespro.yaml;
+            format = "yaml";
+          };
+        };
       }
     ];
   };
