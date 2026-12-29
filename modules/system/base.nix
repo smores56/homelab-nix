@@ -78,6 +78,12 @@
           description = "Accounts allowed to log in over SSH.";
         };
 
+        ssh.allowAgentForwarding = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Allow SSH agent forwarding (needed by smortress sudo rssh).";
+        };
+
         sudo.useRssh = lib.mkOption {
           type = lib.types.bool;
           default = true;
@@ -175,7 +181,7 @@
             X11Forwarding = false;
             AllowTcpForwarding = false;
             AllowStreamLocalForwarding = false;
-            AllowAgentForwarding = true;
+            AllowAgentForwarding = cfg.ssh.allowAgentForwarding;
             PermitUserRC = false;
             MaxAuthTries = 10;
             LoginGraceTime = 60;
@@ -308,7 +314,7 @@
               grep -qE '^AllowUsers ${lib.concatStringsSep " " cfg.ssh.allowUsers}$' "$sshd"
               grep -qE '^AllowTcpForwarding no$' "$sshd"
               grep -qE '^AllowStreamLocalForwarding no$' "$sshd"
-              grep -qE '^AllowAgentForwarding yes$' "$sshd"
+              grep -qE '^AllowAgentForwarding ${if cfg.ssh.allowAgentForwarding then "yes" else "no"}$' "$sshd"
               grep -qE '^PermitUserRC no$' "$sshd"
               grep -qE '^X11Forwarding no$' "$sshd"
               grep -qE '^AuthorizedKeysFile /etc/ssh/authorized_keys\.d/%u$' "$sshd"

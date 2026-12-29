@@ -2,11 +2,12 @@
 {
   flake.nixosConfigurations.smoresnet = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
-    modules = (with config.flake.modules.nixos; [ base deploy ]) ++ [
+    modules = (with config.flake.modules.nixos; [ base deploy edge ]) ++ [
       {
         networking.hostName = "smoresnet";
         homelab.base = {
           ssh.allowUsers = [ "root" ];
+          ssh.allowAgentForwarding = false;
           sudo.useRssh = false;
           users.root.authorizedKeys = [
             "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBCJSfpDlTHnr5KOVXdZSDb5zT+Ak8zVDw0AVBJFZ6DHxHvFJ+6R2sUquzxuZITISySF1qEVZ60g7D5zrK7nzIC4dFO3LsjwXzK78uoE0D0gIH2EMi9mcoITWoIpMpVKZ4w== smores@smortress"

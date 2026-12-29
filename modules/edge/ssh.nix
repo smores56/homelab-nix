@@ -40,7 +40,6 @@
               PermitEmptyPasswords = lib.mkForce false;
               PubkeyAuthentication = lib.mkForce true;
               X11Forwarding = lib.mkForce false;
-              AllowAgentForwarding = lib.mkForce false;
               AllowTcpForwarding = lib.mkForce false;
             };
           };
