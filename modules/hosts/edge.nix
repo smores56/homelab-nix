@@ -14,12 +14,6 @@
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvQsrwP/Tgd4Ih6NPFm+qvfxFirio2KkX/8g1au0RlI"
           ];
         };
-        # BIOS VPS: replace base's systemd-boot with GRUB on /dev/vda.
-        boot.loader.systemd-boot.enable = inputs.nixpkgs.lib.mkForce false;
-        boot.loader.grub = {
-          enable = true;
-          device = "/dev/vda";
-        };
         # Public guest names answer on their Tailscale Services on smortress,
         # never on the server's own name/443; the cache Service is the Harmonia
         # backend on smortress (phase 6 DNS/ACL step).

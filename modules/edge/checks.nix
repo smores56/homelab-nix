@@ -47,7 +47,7 @@ in
         fail "tailscale0 is not SSH-only"
       else if edge.boot.loader.systemd-boot.enable then
         fail "BIOS edge must not enable systemd-boot"
-      else if !(edge.boot.loader.grub.enable && edge.boot.loader.grub.device == "/dev/vda") then
+      else if !(edge.boot.loader.grub.enable && edge.boot.loader.grub.devices == [ "/dev/vda" ]) then
         fail "BIOS edge GRUB is not configured on /dev/vda"
       else if edge.services.openssh.settings.PermitRootLogin != "prohibit-password" then
         fail "root SSH is not key-only"
