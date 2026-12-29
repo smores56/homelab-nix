@@ -35,6 +35,7 @@
           notifyKey = "comin-test-deploy";
           pollPeriod = 10;
         };
+        environment.etc."comin-test-marker".text = "phase1-comin-test";
         environment.etc."comin/notifications" = {
           mode = "0600";
           text = ''
