@@ -1,0 +1,105 @@
+{ inputs, ... }:
+{
+  flake.modules.nixos.desktop-apps =
+    { config, lib, pkgs, ... }:
+    let
+      stremio = pkgs.stremio-service;
+      zenAvailable = inputs ? zen-browser;
+      zenPackage =
+        inputs.zen-browser.packages.${pkgs.stdenv.hostPlatform.system}.default;
+    in
+    {
+      # NixOS hosts do not enable unfree globally; allow only the personal
+      # desktop packages and Stremio's server payload.
+      nixpkgs.config.allowUnfreePredicate = pkg:
+        builtins.elem (lib.getName pkg) [
+          "1password"
+          "1password-cli"
+          "discord"
+          "fastmail-desktop"
+          "obsidian"
+          "steam"
+          "steam-original"
+          "steam-unwrapped"
+          "stremio-server"
+          "stremio-service"
+        ];
+
+      programs._1password.enable = true;
+      programs._1password-gui = {
+        enable = true;
+        polkitPolicyOwners = [ "smores" ];
+        customAllowedBrowsers = [
+          "zen"
+          "zen-bin"
+        ];
+      };
+
+      programs.steam = {
+        enable = true;
+        remotePlay.openFirewall = false;
+        dedicatedServer.openFirewall = false;
+        localNetworkGameTransfers.openFirewall = false;
+      };
+
+      environment.systemPackages = [
+        pkgs.discord
+        pkgs.evince
+        pkgs.fastmail-desktop
+        pkgs.gimp
+        pkgs.krita
+        pkgs.musescore
+        pkgs.obsidian
+        pkgs.transmission_4-gtk
+        pkgs.vlc
+      ] ++ lib.optional zenAvailable zenPackage;
+
+      # Stremio streaming companion for web.stremio.com. Nixpkgs packages the
+      # Rust wrapper, node runtime, ffmpeg and server.js together; run server.js
+      # directly as the headless service and keep state directly in /var/lib/state.
+      systemd.services.stremio = {
+        description = "Stremio streaming server (companion for web.strem.io)";
+        documentation = [ "https://www.stremio.com/download-service" ];
+        wantedBy = [ "multi-user.target" ];
+        wants = [ "network-online.target" ];
+        after = [ "network-online.target" ];
+        unitConfig.RequiresMountsFor = [ "/var/lib/state/stremio" ];
+        environment = {
+          CASTING_DISABLED = "1";
+          APP_PATH = "/var/lib/state/stremio";
+          HOME = "/var/lib/state/stremio";
+          FFMPEG_BIN = "${stremio}/share/stremio-service/ffmpeg";
+          FFPROBE_BIN = "${stremio}/share/stremio-service/ffprobe";
+        };
+        serviceConfig = {
+          Type = "simple";
+          ExecStart = "${stremio}/share/stremio-service/stremio-runtime ${stremio}/share/stremio-service/server.js";
+          Restart = "always";
+          RestartSec = 5;
+          TimeoutStartSec = 120;
+
+          NoNewPrivileges = true;
+          PrivateTmp = true;
+          ProtectHome = true;
+          ProtectSystem = "strict";
+          ProtectKernelTunables = true;
+          ProtectKernelModules = true;
+          ProtectControlGroups = true;
+          ReadWritePaths = [ "/var/lib/state/stremio" ];
+          PrivateDevices = false;
+          DevicePolicy = "closed";
+          DeviceAllow = [ "/dev/dri rw" ];
+        };
+      };
+
+      systemd.tmpfiles.rules = [
+        "d /var/lib/state/stremio 0750 1000 1000 -"
+      ];
+
+      # server.js binds 11470/12470 on all interfaces; the old container
+      # published them on loopback only. Drop non-loopback input to those ports.
+      networking.firewall.extraInputRules = ''
+        iifname != "lo" tcp dport { 11470, 12470 } drop
+      '';
+    };
+}
