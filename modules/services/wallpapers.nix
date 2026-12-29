@@ -35,11 +35,12 @@ let
         };
       };
 
-      # /srv/wallpapers is a read-only share owned by uid 1000 on smortress;
-      # bind all interfaces inside the guest so the edge proxy can reach it.
+      # /srv/wallpapers is a read-only share owned by smores (uid/gid 1001)
+      # on smortress; bind all interfaces inside the guest so the edge proxy
+      # can reach it.
       users.users.caddy.isSystemUser = true;
-      users.users.caddy.uid = lib.mkForce 1000;
-      users.groups.caddy.gid = lib.mkForce 1000;
+      users.users.caddy.uid = lib.mkForce 1001;
+      users.groups.caddy.gid = lib.mkForce 1001;
       systemd.services.caddy.unitConfig.RequiresMountsFor = [ "/srv/wallpapers" ];
     };
 in
@@ -49,8 +50,9 @@ in
       guests.wallpapers = {
         inherit address port;
         domain = "wallpapers.sammohr.dev";
-        # The share is owned by uid/gid 1000 and Caddy itself is pinned to
-        # that id; no separate guest-named account is needed.
+        # The share is owned by uid/gid 1001 (smores on the server) and Caddy
+        # itself is pinned to that id; no separate guest-named account is
+        # needed.
         user = null;
         group = null;
         module = guestModule;
@@ -79,8 +81,8 @@ in
           assert lib.hasInfix "root * /srv/wallpapers" vhost.extraConfig;
           assert lib.hasInfix "file_server browse" vhost.extraConfig;
           assert cfg.users.users.caddy.isSystemUser;
-          assert cfg.users.users.caddy.uid == 1000;
-          assert cfg.users.groups.caddy.gid == 1000;
+          assert cfg.users.users.caddy.uid == 1001;
+          assert cfg.users.groups.caddy.gid == 1001;
           assert builtins.filter (a: !a.assertion) cfg.assertions == [ ];
           pkgs.runCommand "check-service-wallpapers" { } "touch $out";
       };

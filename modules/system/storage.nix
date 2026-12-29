@@ -8,8 +8,8 @@ let
       dir = path: mode: user: group: "d ${path} ${mode} ${user} ${group} -";
       acl = path: entries: "A+ ${path} - - - - ${entries}";
 
-      rawGroupAcl = "u:967:rX,u:1000:rwX,d:u:967:rX,d:u:1000:rwX";
-      rwAcl = "u:967:rwX,u:1000:rwX,d:u:967:rwX,d:u:1000:rwX";
+      rawGroupAcl = "u:smores:rwX,u:967:rX,u:1000:rwX,d:u:smores:rwX,d:u:967:rX,d:u:1000:rwX";
+      rwAcl = "u:smores:rwX,u:967:rwX,u:1000:rwX,d:u:smores:rwX,d:u:967:rwX,d:u:1000:rwX";
 
       rawGroups = [
         "files"
@@ -244,7 +244,10 @@ in
         throw "storage check failed: /var/srv must be root-owned so raw groups cannot be renamed"
       else if !(hasRule "d /var/lib/state 0751 root root") then
         throw "storage check failed: /var/lib/state must be root-owned for nested state tmpfiles"
-      else if !(hasRule "A+ /var/srv/photos") || !(hasRule "u:967:rX") then
+      else if !(hasRule "A+ /var/srv/photos")
+        || !(hasRule "u:smores:rwX")
+        || !(hasRule "d:u:smores:rwX")
+        || !(hasRule "u:967:rX") then
         throw "storage check failed: ACL tmpfiles rule"
       else if hasRule "A+ /var/srv/github" || hasRule "A+ /var/srv/wallpapers" then
         throw "storage check failed: wallpapers and github must not have ACLs"

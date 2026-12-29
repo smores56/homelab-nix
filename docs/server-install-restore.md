@@ -173,9 +173,13 @@ applies the top-level modes and default ACLs on first boot (or re-run
    swap in a symlink; the group directories and their contents are
    `smores:smores` (uid/gid 1001 on smortress) 0750. `files`,
    `photos`, `books`, `music`, `email`, `calendar`, `finance`, `history`,
-   `sdlc` carry the assistant/coding ACL (`u:967:rX,u:1000:rwX` plus
-   defaults), while `github` and `wallpapers` do not. `files/todos` and
-   `files/notes` add the coding rwX ACL.
+   `sdlc` carry the smores/assistant/coding ACL
+   (`u:smores:rwX,u:967:rX,u:1000:rwX` plus defaults), while `github` and
+   `wallpapers` do not. `files/todos` and `files/notes` add the coding rwX
+   ACL. The old `github` and `wallpapers` trees are owned by uid 1000; since
+   they have no ACLs, `chown -R 1001:1001 /var/srv/github /var/srv/wallpapers`
+   after the copy so the capture service and wallpapers guest (uid 1001) can
+   read them. Never recursively chown the ACL-bearing groups.
 3. **State (`/var/lib/state`)** — copy the live base from `$SRC/state/` into
    `/var/lib/state/`, excluding obsolete paths (`opdshelf`, old
    `agent/feeds`, `agent/media`, `.migrate` markers) unless the private
@@ -183,8 +187,12 @@ applies the top-level modes and default ACLs on first boot (or re-run
    `/var/lib/state` itself is `root:root` 0751 so systemd-tmpfiles can create
    and chown the nested state directories safely; do not restore 1000
    ownership on that parent. Ownership:
-   - `immich/postgres`, `immich/dumps`: top-level `1000:1000` 0750, dirs
-     `71:71` 0700. The new guest pins PostgreSQL 17: verify
+   - `immich/postgres`, `immich/dumps`: `immich` parent `1000:1000` 0750;
+     the `postgres` and `dumps` directories `71:71` 0700. The old container
+     ran as uid 1000, so the restored PGDATA entries must be made postgres
+     owned before first boot: `chown -R 71:71 /var/lib/state/immich/postgres`
+     (the stock postgres service runs as uid 71 and will not start with
+     1000-owned PGDATA files). The new guest pins PostgreSQL 17: verify
      `immich/postgres/PG_VERSION` is `17` and that the fresh old-server
      `immich.dump` is present. If the old cluster is a different major
      version, do not restore `immich/postgres`; let the new guest initialize a
@@ -215,9 +223,16 @@ Ownership reconciliation: the server's `smores` is deliberately `1001:1001`
 (laptop stays `1000:1000`); coding and most service state stay `1000:1000`,
 assistant stays `967:967`, and Immich Postgres stays `71:71`. After the bulk
 copy, run a recursive ownership summary for each restored root and compare it
-with the table above; fix only mismatches (typically legacy root-owned files)
-before starting services. Never blindly `chown` raw trees, because POSIX ACLs
-are part of the access contract.
+with the table above; fix only mismatches before starting services:
+`chown -R 1000:1000` for `immich` (then `chown -R 71:71 immich/postgres`),
+`syncthing/config`, `syncthing/versions`, `navidrome`, `collectors`,
+`agent/coding`, `warpgate`, and cache media/model; `chown -R 967:967
+agent/local`; `chown -R root:root beszel`; restore the root-owned parent
+modes for `/var/lib/state` (0751), `/var/lib/state/syncthing` (0755),
+`/var/lib/state/agent` (0755), `/var/lib/cache` (0755), and `/var/srv`
+(0751) after rsync. For raw, only the ACL-free `github` and `wallpapers`
+trees are recursively chowned to `1001:1001`; never blindly `chown` the
+ACL-bearing raw groups because POSIX ACLs are part of the access contract.
 
 ## First boot and verification
 
