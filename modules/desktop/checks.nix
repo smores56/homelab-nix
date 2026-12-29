@@ -24,6 +24,8 @@ in
   perSystem = { pkgs, ... }:
     let
       dpEdid = pkgs.callPackage ../../packages/dp-edid-reprobe/package.nix { };
+      nativeManifest = pkgs.writeText "com.1password.1password.json"
+        homeCfg.home.file.".mozilla/native-messaging-hosts/com.1password.1password.json".text;
       desktopHelpers = {
         layout = homeCfg.home.file.".local/bin/umbriel-layout".source;
         move = homeCfg.home.file.".local/bin/umbriel-move".source;
@@ -224,9 +226,8 @@ in
           grep -q '@import url("noctalia.css")' "$gtk3"
           grep -q '@import url("noctalia.css")' "$gtk4"
 
-          manifest=${homeCfg.home.file.".mozilla/native-messaging-hosts/com.1password.1password.json".text}
-          grep -q '"path":"/run/wrappers/bin/1Password-BrowserSupport"' "$manifest"
-          grep -q '"allowed_extensions":\["{d634138d-c276-4fc8-924b-40a0ea21d284}"\]' "$manifest"
+          grep -q '"path":"/run/wrappers/bin/1Password-BrowserSupport"' ${nativeManifest}
+          grep -q '"allowed_extensions":\["{d634138d-c276-4fc8-924b-40a0ea21d284}"\]' ${nativeManifest}
           touch $out
         '';
 
