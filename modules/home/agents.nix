@@ -1,0 +1,203 @@
+{ ... }:
+{
+  flake.modules.homeManager.agents =
+    { config, lib, pkgs, ... }:
+    let
+      sessionVars = "${config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh";
+      opencodePackage = "${pkgs.opencode}/bin/opencode";
+
+      opencode = pkgs.writeShellApplication {
+        name = "opencode";
+        runtimeInputs = [ pkgs.coreutils ];
+        text = ''
+          umask 077
+
+          real=''${OPENCODE_BIN:-${opencodePackage}}
+          if [ ! -x "$real" ]; then
+            printf 'opencode: no binary at %s\n' "$real" >&2
+            exit 1
+          fi
+
+          config=''${XDG_CONFIG_HOME:-$HOME/.config}
+          local_url=http://127.0.0.1:49374
+          remote_url=''${OPENCODE_REMOTE_URL:-https://agent.stonecat-jazz.ts.net}
+          password_file=$config/opencode/server-password
+
+          # An endpoint the caller names is theirs; do not stack --server on --standalone.
+          for arg in "$@"; do
+            case $arg in
+              --server | --server=* | --standalone) exec "$real" "$@" ;;
+            esac
+          done
+
+          # These manage this machine's install, service, config or pairing, not a session.
+          case ''${1:-} in
+            service | upgrade | uninstall | completions | debug | auth | mcp | plugin | pair | serve | acp | reload | --help | -h | --version | -v)
+              exec "$real" "$@"
+              ;;
+          esac
+
+          url=$local_url
+          if [ "''${OPENCODE_LOCAL:-0}" != 1 ] && [ "''${OPENCODE_REMOTE:-0}" = 1 ] && [ "$(uname -n)" != smortress ]; then
+            url=$remote_url
+          fi
+
+          if [ ! -r "$password_file" ]; then
+            printf 'opencode: no coding-server password at %s\n' "$password_file" >&2
+            exit 1
+          fi
+
+          password=$(cat "$password_file")
+          if [ "$url" = "$local_url" ]; then
+            if ! OPENCODE_PASSWORD=$password "$real" --server "$local_url" api server.info >/dev/null 2>&1; then
+              printf 'opencode: the agent server at %s is not answering\n' "$local_url" >&2
+              exit 1
+            fi
+          fi
+
+          OPENCODE_PASSWORD=$password
+          export OPENCODE_PASSWORD
+          exec "$real" --server "$url" "$@"
+        '';
+      };
+
+      opencodeLocal = pkgs.writeShellApplication {
+        name = "opencode-local";
+        text = ''
+          OPENCODE_LOCAL=1
+          export OPENCODE_LOCAL
+          exec ${opencode}/bin/opencode "$@"
+        '';
+      };
+
+      opencodeAssistant = pkgs.writeShellApplication {
+        name = "opencode-assistant";
+        runtimeInputs = [ pkgs.coreutils ];
+        text = ''
+          umask 077
+
+          real=''${OPENCODE_BIN:-${opencodePackage}}
+          if [ ! -x "$real" ]; then
+            printf 'opencode-assistant: no binary at %s\n' "$real" >&2
+            exit 1
+          fi
+
+          config=''${XDG_CONFIG_HOME:-$HOME/.config}
+          url=''${OPENCODE_ASSISTANT_REMOTE_URL:-https://assistant.stonecat-jazz.ts.net}
+          if [ "$(uname -n)" = smortress ]; then
+            url=http://127.0.0.1:49376
+          fi
+          password_file=$config/opencode/server-password
+
+          for arg in "$@"; do
+            case $arg in
+              --server | --server=* | --standalone) exec "$real" "$@" ;;
+            esac
+          done
+
+          case ''${1:-} in
+            service | upgrade | uninstall | completions | debug | auth | mcp | plugin | pair | serve | acp | reload | --help | -h | --version | -v)
+              exec "$real" "$@"
+              ;;
+          esac
+
+          if [ ! -r "$password_file" ]; then
+            printf 'opencode-assistant: no server password at %s\n' "$password_file" >&2
+            exit 1
+          fi
+
+          OPENCODE_PASSWORD=$(cat "$password_file")
+          export OPENCODE_PASSWORD
+          exec "$real" --server "$url" "$@"
+        '';
+      };
+    in
+    {
+      programs.opencode = {
+        enable = true;
+        settings = {
+          shell = "{env:HOME}/.config/shell/opencode/bash";
+          compaction.buffer = "60%";
+          experimental.home_memory = true;
+        };
+        cli = {
+          theme.name = "system";
+          animations = true;
+          session = {
+            image_preview = true;
+            new_location = "inherit";
+            permissions = "autoaccept";
+          };
+          tabs = {
+            scope = "global";
+            layout = "vertical";
+          };
+          experimental.compaction_fold = true;
+          scroll.acceleration = true;
+          prompt.image_preview = true;
+          attention = {
+            notifications = true;
+            sound = true;
+          };
+        };
+        context = ./files/agents/AGENTS.md;
+        skills = {
+          agents-run = ./files/agents/skills/agents-run;
+          design-brainstorm = ./files/agents/skills/design-brainstorm;
+          grill-me = ./files/agents/skills/grill-me;
+          research = ./files/agents/skills/research;
+          resolve-pr = ./files/agents/skills/resolve-pr;
+          review = ./files/agents/skills/review;
+          sdlc = ./files/agents/skills/sdlc;
+          test-driven-development = ./files/agents/skills/test-driven-development;
+        };
+      };
+
+      xdg.configFile."shell/opencode/bash" = {
+        executable = true;
+        text = ''
+          #!/bin/sh
+          # OpenCode's configured shell: source the shared environment before
+          # every non-interactive command; interactive terminals keep the user's shell.
+          case ''${1:-} in
+            -c)
+              env_file=${sessionVars}
+              [ -r "$env_file" ] && . "$env_file"
+              if [ -z "''${AGENT_BROWSER_CDP:-}" ]; then
+                export AGENT_BROWSER_CDP=http://127.0.0.1:9222
+              fi
+              exec ${pkgs.bash}/bin/bash -c "$2"
+              ;;
+            *)
+              shell=''${SHELL:-${pkgs.bash}/bin/bash}
+              [ "$shell" = "$0" ] && shell=${pkgs.bash}/bin/bash
+              exec "$shell" "$@"
+              ;;
+          esac
+        '';
+      };
+
+      # OpenCode skips symlinked plugin entrypoints, so copy the two plugin
+      # trees into the config directory as real files on every activation.
+      home.activation.opencodePlugins = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+        target="${config.xdg.configHome}/opencode/plugins"
+        run mkdir -p "$target"
+        run rm -rf "$target/idle-compact" "$target/one-coordinator"
+        run cp -r ${./files/agents/plugins}/idle-compact "$target/idle-compact"
+        run cp -r ${./files/agents/plugins}/one-coordinator "$target/one-coordinator"
+        run chmod -R u+w "$target/idle-compact" "$target/one-coordinator"
+      '';
+
+      home.file.".local/bin/opencode".source = "${opencode}/bin/opencode";
+      home.file.".local/bin/opencode".executable = true;
+      home.file.".local/bin/opencode-local".source = "${opencodeLocal}/bin/opencode-local";
+      home.file.".local/bin/opencode-local".executable = true;
+      home.file.".local/bin/opencode-assistant".source = "${opencodeAssistant}/bin/opencode-assistant";
+      home.file.".local/bin/opencode-assistant".executable = true;
+
+      home.sessionVariables = {
+        OPENCODE_REMOTE_URL = "https://agent.stonecat-jazz.ts.net";
+        OPENCODE_ASSISTANT_REMOTE_URL = "https://assistant.stonecat-jazz.ts.net";
+      };
+    };
+}
