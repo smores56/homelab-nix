@@ -2,7 +2,7 @@
 {
   flake.modules.homeManager.base = {
     home.username = "smores";
-    home.homeDirectory = "/home/smores";
+    home.homeDirectory = "/var/home/smores";
     home.stateVersion = "26.05";
     # A live-edited program file must not stop the whole activation.
     home.backupFileExtension = "hm-bak";
