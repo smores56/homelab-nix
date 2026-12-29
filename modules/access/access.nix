@@ -137,8 +137,8 @@ let
       };
 
       renderWebSecrets = [
-        "password-hash:${ra.passwordHashFile}"
-        "totp-secret:${ra.totpSecretFile}"
+        "password-hash"
+        "totp-secret"
       ];
     in
     {
@@ -303,6 +303,15 @@ let
             default = 8091;
             description = "Loopback port of the owner agent-access web page.";
           };
+          listenAddress = lib.mkOption {
+            type = lib.types.str;
+            default = "127.0.0.1";
+            description = ''
+              Bind address of the owner agent-access web page. Keep loopback
+              when a local proxy fronts it; set 0.0.0.0 when the host's
+              Tailscale Serve proxy reaches it inside the guest.
+            '';
+          };
           runtimeDir = lib.mkOption {
             type = lib.types.str;
             default = "/run/root-access";
@@ -404,8 +413,10 @@ let
             Group = "warpgate";
             StateDirectory = lib.mkForce stateDirectory;
             StateDirectoryMode = lib.mkForce "0750";
-            LoadCredential = [ "adminToken:${wg.adminTokenFile}" ]
-              ++ lib.optional (wg.adminPasswordFile != null) "adminPassword:${wg.adminPasswordFile}";
+            LoadCredential = [ "adminToken" ]
+              ++ lib.optional (wg.adminPasswordFile != null) "adminPassword"
+              ++ lib.optional (wg.databaseUrlFile != null) "databaseUrl"
+              ++ lib.optional (wg.databaseEncryptionKeysFile != null) "dbEncryptionKeys";
           };
         };
 
@@ -422,7 +433,7 @@ let
             ExecStart = "${gitopsApply}/bin/warpgate-gitops-apply";
             LoadCredential = lib.optional (
               wg.databaseEncryptionKeysFile != null
-            ) "dbEncryptionKeys:${wg.databaseEncryptionKeysFile}";
+            ) "dbEncryptionKeys";
             TimeoutStartSec = 180;
             ProtectSystem = "full";
             ProtectHome = true;
@@ -442,7 +453,7 @@ let
             Type = "oneshot";
             User = "root";
             ExecStart = "${warpgateAccessWrapper}/bin/warpgate-access sync-agent-key ${lib.escapeShellArg wg.agentPublicKeyFile}";
-            LoadCredential = [ "adminToken:${wg.adminTokenFile}" ];
+            LoadCredential = [ "adminToken" ];
             PrivateTmp = true;
           };
         };
@@ -465,7 +476,7 @@ let
             User = "root";
             Group = "root";
             ExecStart = "${rootAccessPackage}/bin/root-access-broker";
-            LoadCredential = [ "adminToken:${wg.adminTokenFile}" ];
+            LoadCredential = [ "adminToken" ];
             ReadWritePaths = [ ra.runtimeDir ];
             ProtectSystem = "full";
             ProtectHome = true;
@@ -496,7 +507,7 @@ let
             Type = "simple";
             User = "root-access";
             Group = "root-access";
-            ExecStart = "${rootAccessPackage}/bin/root-access-web --listen 127.0.0.1:${toString ra.webPort} --runtime-dir ${lib.escapeShellArg ra.runtimeDir} --socket ${lib.escapeShellArg ra.socketPath} --assets-dir ${lib.escapeShellArg ra.assetsDir}";
+            ExecStart = "${rootAccessPackage}/bin/root-access-web --listen ${ra.listenAddress}:${toString ra.webPort} --runtime-dir ${lib.escapeShellArg ra.runtimeDir} --socket ${lib.escapeShellArg ra.socketPath} --assets-dir ${lib.escapeShellArg ra.assetsDir}";
             LoadCredential = renderWebSecrets;
             ProtectSystem = "strict";
             ProtectHome = true;
@@ -518,6 +529,62 @@ let
 in
 {
   flake.modules.nixos.access = accessModule;
+
+  guests.warpgate = {
+    address = "10.0.0.50";
+    port = 18020;
+    nixpkgs = "nixpkgs-warpgate";
+    user = "warpgate";
+    group = "warpgate";
+    # Gateway side of the warpgate guest's tap (gatewayFor "warpgate" in
+    # modules/guests.nix), used for the smortress SSH target.
+    module =
+      { config, lib, ... }:
+      let
+        a = config.homelab.access;
+      in
+      {
+        imports = [ accessModule ];
+
+        microvm.shares = [
+          {
+            proto = "virtiofs";
+            tag = "state";
+            source = "/var/lib/state/warpgate";
+            mountPoint = "/var/lib/state/warpgate";
+          }
+        ];
+
+        microvm.credentialFiles =
+          {
+            adminToken = a.warpgate.adminTokenFile;
+            password-hash = a.rootAccess.passwordHashFile;
+            totp-secret = a.rootAccess.totpSecretFile;
+          }
+          // lib.optionalAttrs (a.warpgate.adminPasswordFile != null) {
+            adminPassword = a.warpgate.adminPasswordFile;
+          }
+          // lib.optionalAttrs (a.warpgate.databaseUrlFile != null) {
+            databaseUrl = a.warpgate.databaseUrlFile;
+          }
+          // lib.optionalAttrs (a.warpgate.databaseEncryptionKeysFile != null) {
+            dbEncryptionKeys = a.warpgate.databaseEncryptionKeysFile;
+          };
+
+        networking.firewall.allowedTCPPorts = [
+          18021
+          8091
+        ];
+
+        homelab.access = {
+          warpgate = {
+            listenAddress = "0.0.0.0";
+            smortressTargetHost = "169.254.244.87";
+          };
+          rootAccess.listenAddress = "0.0.0.0";
+        };
+      };
+  };
 
   perSystem = { pkgs, lib, ... }:
     let
@@ -583,7 +650,7 @@ in
         databaseUrlSettingIsNull = overriddenCfg.services.warpgate.settings.database_url == null;
         httpListen = overriddenCfg.services.warpgate.settings.http.listen;
         externalHost = overriddenCfg.services.warpgate.settings.external_host;
-        databaseUrlCredential = lib.elem "databaseUrl:/run/secrets/warpgate-db-url" overriddenCfg.systemd.services.warpgate.serviceConfig.LoadCredential;
+        databaseUrlCredential = lib.elem "databaseUrl" overriddenCfg.systemd.services.warpgate.serviceConfig.LoadCredential;
         warpgateExecStartIsScript = lib.hasSuffix "/bin/warpgate-start" (toString overriddenCfg.systemd.services.warpgate.serviceConfig.ExecStart);
         webExec = lib.hasSuffix "/bin/root-access-web --listen 127.0.0.1:18091 --runtime-dir /run/root-access --socket /run/root-access/control.sock --assets-dir ${rootAccess}/share/root-access/assets" (toString overriddenCfg.systemd.services.root-access-web.serviceConfig.ExecStart);
       };
@@ -620,14 +687,14 @@ in
         brokerUser = "root";
         brokerExec = true;
         brokerWarpgateAccess = true;
-        brokerLoadCredential = [ "adminToken:/run/secrets/warpgate-admin-token" ];
+        brokerLoadCredential = [ "adminToken" ];
         webUser = "root-access";
         webGroup = "root-access";
         webExec = true;
         webAssetsDir = "${rootAccess}/share/root-access/assets";
         webLoadCredential = [
-          "password-hash:/run/secrets/root-access-password-hash"
-          "totp-secret:/run/secrets/root-access-totp-secret"
+          "password-hash"
+          "totp-secret"
         ];
         runtimeDirRule = true;
         gitopsRoleNames = [ "smortress-root" "smoresnet-root" "smorespro-root" ];
