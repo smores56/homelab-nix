@@ -41,7 +41,7 @@
 
         virtualisation.vmVariant = {
           virtualisation = {
-            memorySize = 4096;
+            memorySize = 8192;
             diskSize = 12288;
             cores = 2;
             graphics = false;
