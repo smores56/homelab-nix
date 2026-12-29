@@ -151,7 +151,10 @@ mounted at `/mnt`. Paths below are relative to that new root; prefix them with
 ACLs, and modes. Copy directory *contents* (trailing slash) so the top-level
 mount directories keep their filesystem defaults; NixOS `systemd-tmpfiles`
 applies the top-level modes and default ACLs on first boot (or re-run
-`systemd-tmpfiles --create` if ever restoring after boot).
+`systemd-tmpfiles --create` if ever restoring after boot). The raw ACL rules
+set explicit access and default masks (`m::rwx,d:m::rwx`) because the
+directory rule's 0750 chmod otherwise lowers the mask on restored ACLs to
+r-x and masks out the named-user write entries.
 
 1. **Identity and home** — before first boot so sops-nix, SSH, and Tailscale
    see the old host identity immediately:

@@ -8,8 +8,11 @@ let
       dir = path: mode: user: group: "d ${path} ${mode} ${user} ${group} -";
       acl = path: entries: "A+ ${path} - - - - ${entries}";
 
-      rawGroupAcl = "u:smores:rwX,u:967:rX,u:1000:rwX,d:u:smores:rwX,d:u:967:rX,d:u:1000:rwX";
-      rwAcl = "u:smores:rwX,u:967:rwX,u:1000:rwX,d:u:smores:rwX,d:u:967:rwX,d:u:1000:rwX";
+      # The directory rule above runs first and chmods to 0750, which leaves
+      # the ACL mask at r-x on an existing tree; set both masks explicitly so
+      # the named entries stay effective on restored data and every boot.
+      rawGroupAcl = "u:smores:rwX,u:967:rX,u:1000:rwX,d:u:smores:rwX,d:u:967:rX,d:u:1000:rwX,m::rwx,d:m::rwx";
+      rwAcl = "u:smores:rwX,u:967:rwX,u:1000:rwX,d:u:smores:rwX,d:u:967:rwX,d:u:1000:rwX,m::rwx,d:m::rwx";
 
       rawGroups = [
         "files"
@@ -164,7 +167,7 @@ let
             (dir "/var/srv/files/notes" "0750" "smores" "smores")
             (acl "/var/srv/files/notes" rwAcl)
             (dir "/var/home/smores/Documents" "0750" "smores" "smores")
-            (acl "/var/home/smores/Documents" "u:1000:rwx,d:u:1000:rwx,d:u:smores:rwx")
+            (acl "/var/home/smores/Documents" "u:1000:rwx,d:u:1000:rwx,d:u:smores:rwx,m::rwx,d:m::rwx")
           ]
           ++ mkDirs stateDirs
           ++ mkDirs cacheDirs;
@@ -247,6 +250,8 @@ in
       else if !(hasRule "A+ /var/srv/photos")
         || !(hasRule "u:smores:rwX")
         || !(hasRule "d:u:smores:rwX")
+        || !(hasRule "m::rwx")
+        || !(hasRule "d:m::rwx")
         || !(hasRule "u:967:rX") then
         throw "storage check failed: ACL tmpfiles rule"
       else if hasRule "A+ /var/srv/github" || hasRule "A+ /var/srv/wallpapers" then
