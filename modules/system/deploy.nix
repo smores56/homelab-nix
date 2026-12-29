@@ -96,6 +96,15 @@
 
       config = {
         iets.classic.enable = true;
+        # comin runs as a system service without HOME; iets needs a writable
+        # cache to fetch the flake inputs in its locked file.
+        systemd.services.comin.environment = {
+          HOME = "/var/lib/comin";
+          XDG_CACHE_HOME = "/var/lib/comin/cache";
+        };
+        systemd.tmpfiles.rules = [
+          "d /var/lib/comin/cache 0700 root root -"
+        ];
         services.comin = {
           enable = true;
           package = inputs.comin.packages.${pkgs.stdenv.hostPlatform.system}.default;
