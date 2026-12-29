@@ -69,6 +69,24 @@
           '';
         };
 
+        ssh.allowUsers = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [
+            "smores"
+            "root"
+          ];
+          description = "Accounts allowed to log in over SSH.";
+        };
+
+        sudo.useRssh = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = ''
+            Use pam_rssh with the forwarded agent as the sudo touch factor.
+            Laptop can disable this for its local pam_u2f factor.
+          '';
+        };
+
         sudo.authorizedKeys = lib.mkOption {
           type = lib.types.listOf lib.types.singleLineStr;
           default = [ ];
@@ -153,7 +171,7 @@
             PermitRootLogin = "prohibit-password";
             PermitEmptyPasswords = false;
             PubkeyAuthentication = true;
-            AllowUsers = [ "smores" "root" ];
+            AllowUsers = cfg.ssh.allowUsers;
             X11Forwarding = false;
             AllowTcpForwarding = false;
             AllowStreamLocalForwarding = false;
@@ -207,53 +225,57 @@
           '';
         };
 
-        environment.etc."ssh/sudo_authorized_keys" = {
-          mode = "0600";
-          text = lib.concatStringsSep "\n" cfg.sudo.authorizedKeys
-            + lib.optionalString (cfg.sudo.authorizedKeys != [ ]) "\n";
+        environment.etc = lib.mkIf cfg.sudo.useRssh {
+          "ssh/sudo_authorized_keys" = {
+            mode = "0600";
+            text = lib.concatStringsSep "\n" cfg.sudo.authorizedKeys
+              + lib.optionalString (cfg.sudo.authorizedKeys != [ ]) "\n";
+          };
         };
 
         # pam_rssh is the touch factor; pam_unix is the password fallback.
         # The two faillock rows plus the success=N jumps mirror the server's
         # old PAM stack: a success clears the tally, and only a failed
         # password reaches authfail.
-        security.pam.rssh = {
-          enable = lib.mkDefault true;
-          settings = {
-            auth_key_file = "/etc/ssh/sudo_authorized_keys";
-            cue = true;
-          };
-        };
-        security.pam.services.sudo = {
-          rssh = true;
-          logFailures = true;
-          rules.auth = {
-            faillock.args = lib.mkForce [
-              "preauth"
-              "deny=5"
-              "unlock_time=300"
-            ];
-            rssh.control = lib.mkForce "[success=2 default=ignore]";
-            unix.control = lib.mkForce "[success=1 default=ignore]";
-            faillock_authfail = {
-              order = sudoPam.rules.auth.unix.order + 100;
-              control = "[default=die]";
-              modulePath = "${pam}/lib/security/pam_faillock.so";
-              args = lib.mkForce [
-                "authfail"
-                "deny=5"
-                "unlock_time=300"
-              ];
+        security.pam = lib.mkIf cfg.sudo.useRssh {
+          rssh = {
+            enable = lib.mkDefault true;
+            settings = {
+              auth_key_file = "/etc/ssh/sudo_authorized_keys";
+              cue = true;
             };
-            faillock_authsucc = {
-              order = sudoPam.rules.auth.unix.order + 200;
-              control = "sufficient";
-              modulePath = "${pam}/lib/security/pam_faillock.so";
-              args = lib.mkForce [
-                "authsucc"
+          };
+          services.sudo = {
+            rssh = true;
+            logFailures = true;
+            rules.auth = {
+              faillock.args = lib.mkForce [
+                "preauth"
                 "deny=5"
                 "unlock_time=300"
               ];
+              rssh.control = lib.mkForce "[success=2 default=ignore]";
+              unix.control = lib.mkForce "[success=1 default=ignore]";
+              faillock_authfail = {
+                order = sudoPam.rules.auth.unix.order + 100;
+                control = "[default=die]";
+                modulePath = "${pam}/lib/security/pam_faillock.so";
+                args = lib.mkForce [
+                  "authfail"
+                  "deny=5"
+                  "unlock_time=300"
+                ];
+              };
+              faillock_authsucc = {
+                order = sudoPam.rules.auth.unix.order + 200;
+                control = "sufficient";
+                modulePath = "${pam}/lib/security/pam_faillock.so";
+                args = lib.mkForce [
+                  "authsucc"
+                  "deny=5"
+                  "unlock_time=300"
+                ];
+              };
             };
           };
         };
@@ -283,7 +305,7 @@
               grep -qE '^KbdInteractiveAuthentication no$' "$sshd"
               grep -qE '^PermitRootLogin prohibit-password$' "$sshd"
               grep -qE '^PubkeyAuthentication yes$' "$sshd"
-              grep -qE '^AllowUsers smores root$' "$sshd"
+              grep -qE '^AllowUsers ${lib.concatStringsSep " " cfg.ssh.allowUsers}$' "$sshd"
               grep -qE '^AllowTcpForwarding no$' "$sshd"
               grep -qE '^AllowStreamLocalForwarding no$' "$sshd"
               grep -qE '^AllowAgentForwarding yes$' "$sshd"
@@ -296,13 +318,15 @@
               grep -q 'timestamp_type=tty' "$sudoers"
               grep -q 'log_subcmds' "$sudoers"
               grep -q 'SOPS_AGE_KEY_FILE' "$sudoers"
-              grep -q 'SSH_AUTH_SOCK' "$sudoers"
+              ${lib.optionalString cfg.sudo.useRssh ''
+                grep -q 'SSH_AUTH_SOCK' "$sudoers"
 
-              grep -q 'pam_faillock.so preauth deny=5 unlock_time=300' "$sudo_pam"
-              grep -q 'success=2 default=ignore.*libpam_rssh.so.*auth_key_file=/etc/ssh/sudo_authorized_keys cue' "$sudo_pam"
-              grep -q 'success=1 default=ignore.*pam_unix.so' "$sudo_pam"
-              grep -q 'pam_faillock.so authfail deny=5 unlock_time=300' "$sudo_pam"
-              grep -q 'pam_faillock.so authsucc deny=5 unlock_time=300' "$sudo_pam"
+                grep -q 'pam_faillock.so preauth deny=5 unlock_time=300' "$sudo_pam"
+                grep -q 'success=2 default=ignore.*libpam_rssh.so.*auth_key_file=/etc/ssh/sudo_authorized_keys cue' "$sudo_pam"
+                grep -q 'success=1 default=ignore.*pam_unix.so' "$sudo_pam"
+                grep -q 'pam_faillock.so authfail deny=5 unlock_time=300' "$sudo_pam"
+                grep -q 'pam_faillock.so authsucc deny=5 unlock_time=300' "$sudo_pam"
+              ''}
 
               touch $out
             ''
