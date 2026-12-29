@@ -32,6 +32,12 @@
             done
           '';
         });
+      onepasswordMcpWrapper = "/run/wrappers/bin/1password-mcp";
+      onepasswordMcpAlias = pkgs.runCommand "onepassword-mcp-alias" { } ''
+        mkdir -p $out/bin
+        ln -s ${onepasswordMcpWrapper} $out/bin/1password-mcp
+        ln -s ${onepasswordMcpWrapper} $out/bin/onepassword-mcp
+      '';
     in
     {
       # NixOS hosts do not enable unfree globally; allow only the personal
@@ -62,6 +68,19 @@
         ];
       };
 
+      # The Linux app's IPC helpers reject a system group; keep the old
+      # normal-group GIDs and give the MCP helper the same setgid bridge the
+      # stock module creates for BrowserSupport.
+      users.groups.onepassword.gid = lib.mkForce 1500;
+      users.groups.onepassword-mcp.gid = 1501;
+      security.wrappers."1password-mcp" = {
+        source = "${config.programs._1password-gui.package}/share/1password/1password-mcp";
+        owner = "root";
+        group = "onepassword-mcp";
+        setuid = false;
+        setgid = true;
+      };
+
       programs.steam = {
         enable = true;
         remotePlay.openFirewall = false;
@@ -79,6 +98,7 @@
         pkgs.obsidian
         pkgs.transmission_4-gtk
         pkgs.vlc
+        onepasswordMcpAlias
       ] ++ lib.optional zenAvailable zenPackage;
 
       # Stremio streaming companion for web.stremio.com. Nixpkgs packages the

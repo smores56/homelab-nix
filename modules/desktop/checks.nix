@@ -52,6 +52,12 @@ in
         (require (desktop.programs._1password-gui.enable && desktop.programs._1password.enable) "1Password CLI/GUI are not enabled")
         (require (desktop.programs._1password-gui.polkitPolicyOwners == [ "smores" ]) "1Password polkit policy owners are wrong")
         (require (desktop.programs._1password-gui.customAllowedBrowsers == [ "zen" "zen-bin" "zen-beta" ]) "1Password custom browser allowlist is wrong")
+        (require (desktop.users.groups.onepassword.gid == 1500 && desktop.users.groups.onepassword-mcp.gid == 1501) "1Password helper group GIDs are wrong")
+        (require (desktop.security.wrappers ? "1password-mcp"
+          && desktop.security.wrappers."1password-mcp".source == "${desktop.programs._1password-gui.package}/share/1password/1password-mcp"
+          && desktop.security.wrappers."1password-mcp".group == "onepassword-mcp"
+          && desktop.security.wrappers."1password-mcp".setgid) "1Password MCP setgid wrapper is missing")
+        (require (lib.any (p: lib.getName p == "onepassword-mcp-alias") desktop.environment.systemPackages) "1Password MCP PATH alias is missing")
         (require (desktop.programs.steam.enable && !desktop.programs.steam.remotePlay.openFirewall && !desktop.programs.steam.dedicatedServer.openFirewall && !desktop.programs.steam.localNetworkGameTransfers.openFirewall) "Steam module or firewall defaults are wrong")
         (require (desktop.programs.yubikey-manager.enable) "yubikey-manager is not enabled")
         (require (desktop.services.fprintd.enable && !desktop.services.fprintd.enablePam) "fprintd must be enabled without global PAM integration")
