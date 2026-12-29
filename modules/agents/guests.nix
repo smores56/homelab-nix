@@ -1,4 +1,4 @@
-{ config, lib, ... }:
+{ config, inputs, lib, ... }:
 let
   codingModule = config.flake.modules.nixos.agent-coding;
   assistantModule = config.flake.modules.nixos.agent-assistant;
@@ -210,6 +210,7 @@ in
       { ... }:
       {
         imports = [ collectorsModule ];
+        homelab.agents.collectors.mail.user = "sam.mohr@fastmail.com";
         networking.extraHosts = agentHosts;
         microvm.credentialFiles = {
           COLLECTORS_FASTMAIL_MAIL_PASSWORD = "/run/secrets/collectors-fastmail-mail-password";
@@ -262,4 +263,16 @@ in
         ];
       };
   };
+
+  perSystem = { pkgs, ... }:
+    let
+      cfg = inputs.self.nixosConfigurations.collectors.config.homelab.agents.collectors;
+    in
+    {
+      checks.agents-collectors-wiring =
+        if cfg.mail.user == "sam.mohr@fastmail.com" && cfg.calendar.user == "sam.mohr@fastmail.com" then
+          pkgs.writeText "check-agents-collectors-wiring" "ok\n"
+        else
+          throw "agents-collectors-wiring check failed: mail.user=${cfg.mail.user} calendar.user=${cfg.calendar.user}";
+    };
 }
