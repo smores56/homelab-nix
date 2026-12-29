@@ -125,9 +125,10 @@
       config = {
         system.stateVersion = "26.05";
         nix.settings.experimental-features = [ "nix-command" "flakes" ];
-        boot.loader.systemd-boot.enable = true;
-        # Placeholder so the hosts evaluate. Replace with disko.
-        fileSystems."/" = {
+        boot.loader.systemd-boot.enable = lib.mkDefault true;
+        # Placeholder so hosts without a disk definition evaluate; disko
+        # hardware modules override it.
+        fileSystems."/" = lib.mkDefault {
           device = "/dev/x";
           fsType = "ext4";
         };
