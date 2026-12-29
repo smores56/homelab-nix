@@ -68,6 +68,15 @@
         text = builtins.readFile ../desktop/files/helpers/wallpapers.sh;
       };
 
+      addSudoCredential = pkgs.writeShellApplication {
+        name = "add-sudo-credential";
+        runtimeInputs = with pkgs; [
+          coreutils
+          openssh
+        ];
+        text = builtins.readFile ../desktop/files/helpers/add-sudo-credential.sh;
+      };
+
       managedBookmarkUris = [
         "file://${home}"
         "trash:///"
@@ -236,6 +245,17 @@
         ".local/bin/caffeine-toggle".executable = true;
         ".local/bin/wallpapers".source = "${wallpapers}/bin/wallpapers";
         ".local/bin/wallpapers".executable = true;
+        ".local/bin/add-sudo-credential".source =
+          "${addSudoCredential}/bin/add-sudo-credential";
+        ".local/bin/add-sudo-credential".executable = true;
+        ".mozilla/native-messaging-hosts/com.1password.1password.json".text =
+          builtins.toJSON {
+            name = "com.1password.1password";
+            description = "1Password Browser Support";
+            path = "/run/wrappers/bin/1Password-BrowserSupport";
+            type = "stdio";
+            allowed_extensions = [ "{d634138d-c276-4fc8-924b-40a0ea21d284}" ];
+          };
       };
 
       home.activation.desktopDirs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
@@ -274,6 +294,25 @@
           mv -f "$tmp" "$bookmarks"
         fi
       '';
+
+      systemd.user.services.ssh-agent = {
+        Unit = {
+          Description = "OpenSSH authentication agent for the smortress sudo tap";
+          After = [ "default.target" ];
+        };
+        Service = {
+          UMask = "0077";
+          ExecStartPre = [
+            "-${pkgs.coreutils}/bin/mkdir -p -m 0700 %h/.ssh"
+            "-${pkgs.coreutils}/bin/rm -f %h/.ssh/agent.sock"
+          ];
+          ExecStart = "${pkgs.openssh}/bin/ssh-agent -D -a %h/.ssh/agent.sock";
+          Environment = "SUDO_CREDENTIAL_WAIT=100";
+          ExecStartPost = "${addSudoCredential}/bin/add-sudo-credential";
+          Restart = "on-failure";
+        };
+        Install.WantedBy = [ "default.target" ];
+      };
 
       systemd.user.services.yubikey-touch-detector = {
         Unit = {

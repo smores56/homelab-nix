@@ -104,7 +104,11 @@ in
         (require (homeCfg.xdg.userDirs.enable && homeCfg.xdg.userDirs.extraConfig.REPOS == "/var/home/smores/Repos" && homeCfg.xdg.userDirs.extraConfig.SYNC == "/var/home/smores/Sync") "XDG user dirs are wrong")
         (require (homeCfg.systemd.user.timers.wallpapers.Timer.OnCalendar == "*-*-* 04:20:00" && homeCfg.systemd.user.services.wallpapers.Service.Type == "oneshot") "wallpaper timer/service is wrong")
         (require (lib.any (s: lib.hasSuffix "/bin/yubikey-touch-detector --notify" s) (lib.toList homeCfg.systemd.user.services.yubikey-touch-detector.Service.ExecStart)) "YubiKey touch detector service changed")
-        (require (builtins.all (name: builtins.hasAttr name homeCfg.home.file) [ ".local/bin/umbriel-layout" ".local/bin/umbriel-move" ".local/bin/umbriel-run-or-raise" ".local/bin/umbriel-focus-or-tab" ".local/bin/caffeine-toggle" ".local/bin/wallpapers" ]) "a desktop helper is missing from home.file")
+        (require (builtins.all (name: builtins.hasAttr name homeCfg.home.file) [ ".local/bin/umbriel-layout" ".local/bin/umbriel-move" ".local/bin/umbriel-run-or-raise" ".local/bin/umbriel-focus-or-tab" ".local/bin/caffeine-toggle" ".local/bin/wallpapers" ".local/bin/add-sudo-credential" ]) "a desktop helper is missing from home.file")
+        (require (homeCfg.systemd.user.services ? ssh-agent
+          && lib.hasInfix "ssh-agent -D -a %h/.ssh/agent.sock" (toString homeCfg.systemd.user.services.ssh-agent.Service.ExecStart)
+          && lib.hasInfix "add-sudo-credential" (toString homeCfg.systemd.user.services.ssh-agent.Service.ExecStartPost)) "SSH agent service is not configured for the sudo tap")
+        (require (homeCfg.home.file ? ".mozilla/native-messaging-hosts/com.1password.1password.json") "1Password native messaging manifest is missing")
       ];
     in {
       checks.desktop-modules-eval =
@@ -219,6 +223,10 @@ in
 
           grep -q '@import url("noctalia.css")' "$gtk3"
           grep -q '@import url("noctalia.css")' "$gtk4"
+
+          manifest=${homeCfg.home.file.".mozilla/native-messaging-hosts/com.1password.1password.json".text}
+          grep -q '"path":"/run/wrappers/bin/1Password-BrowserSupport"' "$manifest"
+          grep -q '"allowed_extensions":\["{d634138d-c276-4fc8-924b-40a0ea21d284}"\]' "$manifest"
           touch $out
         '';
 
