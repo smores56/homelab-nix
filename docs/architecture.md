@@ -4,7 +4,8 @@
 the server, laptop and edge; standalone Home Manager manages the laptop
 user's home; services and agents run in microVMs; comin applies updates from
 `main`; SOPS and sops-nix handle secrets. This document records the decided
-design. Items marked **Phase 2+** are planned, not implemented yet.
+design. Phases 1 and 2 are implemented; Phase 3 proves the risky hardware
+and VM cases before any real machine moves.
 
 ## Scope
 
@@ -23,7 +24,7 @@ the [dendritic pattern](https://github.com/mightyiam/dendritic), each file
 describes one feature everywhere it applies and contributes to
 `flake.modules.<class>.<name>` instead of being wired into a machine file.
 
-- **One service is one file.** In the target shape (**Phase 2+**), a file
+- **One service is one file.** A file
   such as `modules/services/immich.nix` declares its `guests.immich` options
   (address, port, optional domain, service module) and its storage snapshot
   rule together. `modules/guests.nix` turns each guest declaration into a
@@ -47,12 +48,12 @@ place instead of being spread across per-machine module lists.
 | Machine | Role | Notes |
 | --- | --- | --- |
 | `smortress` | Server | Storage, backups, build cache, microVM host for services and agents |
-| `smorespro` | Laptop | NixOS plus standalone Home Manager; desktop and GUI apps (**Phase 2+**) |
-| `smoresnet` | Edge | Public reverse proxy (Caddy) and cache front; BIOS VPS (**Phase 2+**) |
+| `smorespro` | Laptop | NixOS plus standalone Home Manager; desktop and GUI apps |
+| `smoresnet` | Edge | Public reverse proxy (Caddy) and cache front; BIOS VPS |
 | `comin-test` | Throwaway VM | Local QEMU/KVM guest on `smorespro` for Phase 1 update tests |
 
 Services run one per microVM via [microvm.nix](https://github.com/microvm-nix/microvm.nix)
-on QEMU, not in containers. Guest groups planned for **Phase 2+**:
+on QEMU, not in containers. Guest groups:
 
 - **Services:** Immich (server, ML, Postgres, Valkey), Navidrome, Syncthing,
   Beszel, Calibre-Web Automated, wallpapers, and Warpgate with the
@@ -118,8 +119,8 @@ with `iets.classic.enable = true`; alert on the log line
 `iets: falling back to` so an unintended stock-Nix fallback is visible.
 
 comin has no automatic rollback. A failed deployment pages through comin's
-`postDeploymentCommand` (which also exports metrics), and **Phase 2+** adds
-Gatus probes for individual services. Manual recovery uses
+`postDeploymentCommand` (which also exports metrics); Gatus probes for
+individual services are still planned. Manual recovery uses
 `nixos-rebuild --rollback` or an older boot menu entry. Risky changes can go
 through comin's testing branch, which a reboot undoes; for later risky edge
 network changes, deploy-rs reverts automatically if it loses contact.
@@ -151,7 +152,7 @@ build outside pull requests on the server; keep the current and previous
 systems from garbage collection; back up the cache signing key; and watch
 bandwidth. DNS stays in OpenTofu outside this flake.
 
-## Phase 1 status
+## Status
 
 Phase 1 built the repository skeleton and CI; no physical machine is
 switched yet. It includes:
@@ -176,10 +177,14 @@ The Phase 1 gate is proven on `comin-test`:
   `system-profiles/comin`, and `--no-reexec` avoids needing `/etc/nixos`);
 - an unchanged `nix build .#all-checks` runs no builds again.
 
-**Phase 2+ (not implemented):** rebuild the existing behaviors as NixOS,
-Home Manager, microVM service and agent features, including backups and the
-edge proxy/backup reader; desktop configuration and GUI apps on the laptop;
-then prove disk unlock, GPU passthrough and restored backups in VMs or on
-test hardware, and move the laptop, server and edge to NixOS. Hourly ZFS
-snapshots, one dataset per service, the collectors, and deploy-rs for risky
-edge changes come later.
+**Phase 2 (implemented):** the existing behaviors are rebuilt as NixOS,
+Home Manager, microVM service and agent features, including host storage
+and backups, the edge proxy and recovery reader, the access stack, the
+collectors, desktop configuration and GUI apps on the laptop, per-host SOPS
+files, and host secret declarations.
+
+**Phase 3 (next):** prove disk unlock, GPU passthrough and restored backups
+in VMs or on test hardware, rehearse the edge install, and verify comin's
+reboot reporting; then move the laptop, server and edge to NixOS in that
+order. Hourly ZFS snapshots, one dataset per service, Gatus probes, the
+store cache, and deploy-rs for risky edge changes come later.
