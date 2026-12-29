@@ -14,18 +14,11 @@
 #
 # Host datasets: tank/raw at /var/srv (photos in /var/srv/photos, owner
 # smores:smores 0750 with ACL u:1000:rwX), tank/state at /var/lib/state
-# (immich state tree, top-level uid 1000), and tank/cache at /var/lib/cache
-# (immich/media, ml-cache and valkey owned 1000:1000). Note storage.nix
-# currently makes /var/lib/state/immich root:root 0755 and its postgres/dumps
-# children 1000:1000, while the guest tmpfiles below want state uid 1000 and
-# PGDATA uid 71; the coordinator must reconcile ownership for a shared state
-# mount.
-#
-# The cache tree is not backed up by modules/system/backups.nix: its photos
-# job currently walks /raw/photos and /state/immich only. To back up Immich's
-# whole media folder (library + upload + profile + backups), the coordinator
-# must add /var/lib/cache/immich/media to the photos backup unit or wire an
-# equivalent copy/mount; the library itself lives on tank/raw.
+# (immich state tree, top-level uid 1000, postgres/dumps uid 71), and
+# tank/cache at /var/lib/cache (immich/media, ml-cache and valkey owned
+# 1000:1000). The photos backup unit also snapshots tank/cache and bind-mounts
+# immich/media at /raw/immich-media, so upload, profile and backup folders are
+# covered together with /raw/photos and /state/immich.
 #
 # Inner paths in the guest:
 #   /data              IMMICH_MEDIA_LOCATION (host /var/lib/cache/immich/media)
@@ -35,11 +28,11 @@
 #   /var/lib/cache/immich/ml-cache  CPU model cache
 #   /var/lib/cache/immich/valkey    Valkey append-only queue
 #
-# The photos backup hook in the old repo dumped Immich before each restic
-# snapshot. Stock services.postgresqlBackup dumps nightly inside the guest,
-# but modules/system/backups.nix has no guest hook; the coordinator must wire a
-# pre-snapshot trigger (or snapshot only after a fresh dump) if the same
-# guarantee is required.
+# The old repo dumped Immich immediately before each restic snapshot. Stock
+# services.postgresqlBackup dumps nightly inside the guest at 21:00; the daily
+# host snapshot runs later, so each backup includes a fresh dump. A direct
+# cross-guest pre-snapshot trigger is not wired; the dump age is bounded by
+# the daily schedule.
 #
 # The database credential is a runtime file supplied by the host (never in the
 # Nix store): microvm.credentialFiles reads

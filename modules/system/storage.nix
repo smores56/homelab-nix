@@ -55,6 +55,8 @@ let
         { path = "/var/lib/state/collectors/beets"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/agent"; mode = "0755"; user = "root"; group = "root"; }
         { path = "/var/lib/state/agent/local"; mode = "0750"; user = "967"; group = "967"; }
+        { path = "/var/lib/state/agent/local/email"; mode = "0750"; user = "967"; group = "967"; }
+        { path = "/var/lib/state/agent/local/calendar"; mode = "0750"; user = "967"; group = "967"; }
         { path = "/var/lib/state/agent/coding"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/warpgate"; mode = "0750"; user = "1000"; group = "1000"; }
       ];
@@ -236,6 +238,8 @@ let
             (acl "/var/srv/files/todos" rwAcl)
             (dir "/var/srv/files/notes" "0750" "smores" "smores")
             (acl "/var/srv/files/notes" rwAcl)
+            (dir "/var/home/smores/Documents" "0750" "smores" "smores")
+            (acl "/var/home/smores/Documents" "u:1000:rwx,d:u:1000:rwx,d:u:smores:rwx")
           ]
           ++ mkDirs stateDirs
           ++ mkDirs cacheDirs;

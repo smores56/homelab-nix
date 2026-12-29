@@ -51,6 +51,10 @@ let
         }
       ];
       networking.useNetworkd = lib.mkDefault true;
+      networking.nameservers = lib.mkDefault [
+        "1.1.1.1"
+        "8.8.8.8"
+      ];
       systemd.network.networks."10-guest" = {
         matchConfig.MACAddress = mac;
         DHCP = "no";

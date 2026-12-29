@@ -9,6 +9,7 @@
       storage
       backups
       beszel-agent
+      gpu-host
       tailscale-serve
     ]) ++ [
       {
@@ -16,6 +17,19 @@
         # Warpgate's guest reaches the host's SSH target through its tap
         # gateway address (169.254.244.87).
         networking.firewall.interfaces.vm-2dd55c81.allowedTCPPorts = [ 22 ];
+        # Egress NAT is limited to the guests that need Internet access;
+        # coding, assistant and inference stay without a NAT path.
+        networking.firewall.extraCommands = ''
+          for src in 10.0.0.2 10.0.0.5 10.0.0.22 10.0.0.23 10.0.0.25 10.0.0.50; do
+            iptables -t nat -C POSTROUTING -s "$src/32" ! -d 10.0.0.0/24 -j MASQUERADE 2>/dev/null ||
+              iptables -t nat -A POSTROUTING -s "$src/32" ! -d 10.0.0.0/24 -j MASQUERADE
+          done
+          # Syncthing peers use smortress:22000 directly on the tailnet.
+          iptables -t nat -C PREROUTING -i tailscale0 -p tcp --dport 22000 -j DNAT --to-destination 10.0.0.5:22000 2>/dev/null ||
+            iptables -t nat -A PREROUTING -i tailscale0 -p tcp --dport 22000 -j DNAT --to-destination 10.0.0.5:22000
+          iptables -t nat -C PREROUTING -i tailscale0 -p udp --dport 22000 -j DNAT --to-destination 10.0.0.5:22000 2>/dev/null ||
+            iptables -t nat -A PREROUTING -i tailscale0 -p udp --dport 22000 -j DNAT --to-destination 10.0.0.5:22000
+        '';
         homelab.tailscaleServe.routes = [
           {
             service = "svc:opds";
@@ -49,7 +63,15 @@
             service = "svc:access";
             protocol = "tcp";
             port = 2222;
-            target = "tcp://10.0.0.50:18021";
+            target = "tcp://10.0.0.50:2222";
+          }
+          {
+            service = "svc:agent";
+            target = "http://10.0.0.20:49374";
+          }
+          {
+            service = "svc:assistant";
+            target = "http://10.0.0.21:49376";
           }
         ];
         homelab.base = {

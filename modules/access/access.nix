@@ -572,13 +572,14 @@ in
           };
 
         networking.firewall.allowedTCPPorts = [
-          18021
+          2222
           8091
         ];
 
         homelab.access = {
           warpgate = {
             listenAddress = "0.0.0.0";
+            sshPort = 2222;
             smortressTargetHost = "169.254.244.87";
           };
           rootAccess.listenAddress = "0.0.0.0";
