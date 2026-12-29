@@ -1,4 +1,7 @@
 { ... }:
+let
+  mkSdlc = pkgs: pkgs.callPackage ../../packages/sdlc/package.nix { };
+in
 {
   flake.modules.homeManager.tools =
     { config, lib, pkgs, ... }:
@@ -20,7 +23,9 @@
         btop.enable = true;
       };
 
-      home.packages = with pkgs; [
+      home.packages = [
+        (mkSdlc pkgs)
+      ] ++ (with pkgs; [
         python315
         yq-go
         dust
@@ -35,11 +40,17 @@
         age-plugin-fido2-hmac
         cbonsai
         _1password-cli
-      ];
+      ]);
 
       home.file.".local/bin/sops-age-key" = {
         source = sopsAgeKey;
         executable = true;
       };
     };
+
+  perSystem = { pkgs, ... }: {
+    packages.sdlc = mkSdlc pkgs;
+    checks.sdlc = mkSdlc pkgs;
+  };
 }
+
