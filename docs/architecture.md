@@ -181,10 +181,10 @@ The Phase 1 gate is proven on `comin-test`:
 Home Manager, microVM service and agent features, including host storage
 and backups, the edge proxy and recovery reader, the access stack, the
 collectors, desktop configuration and GUI apps on the laptop, per-host SOPS
-files, and host secret declarations.
+files, host secret declarations, and the Harmonia store cache.
 
 **Phase 3 (next):** prove disk unlock, GPU passthrough and restored backups
 in VMs or on test hardware, rehearse the edge install, and verify comin's
 reboot reporting; then move the laptop, server and edge to NixOS in that
-order. Hourly ZFS snapshots, one dataset per service, Gatus probes, the
-store cache, and deploy-rs for risky edge changes come later.
+order. Hourly ZFS snapshots, one dataset per service, Gatus probes, and
+deploy-rs for risky edge changes come later.

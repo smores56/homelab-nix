@@ -12,6 +12,7 @@
       beszel-agent
       gpu-host
       tailscale-serve
+      cache
     ]) ++ [
       { networking.hostName = "smortress"; }
       (
@@ -112,7 +113,21 @@
             };
           };
 
+          homelab.cache.enable = true;
+
+          # Build the other machines on the server so Harmonia can serve
+          # their closures as well as its own.
+          system.extraDependencies = [
+            inputs.self.nixosConfigurations.smorespro.config.system.build.toplevel
+            inputs.self.nixosConfigurations.smoresnet.config.system.build.toplevel
+          ];
+
           sops.secrets = {
+            cache-signing-key = {
+              sopsFile = ../../secrets/cache.yaml;
+              format = "yaml";
+              restartUnits = [ "harmonia.service" ];
+            };
             smores-password-hash = {
               sopsFile = smortressSecrets;
               format = "yaml";
@@ -162,6 +177,10 @@
           };
 
           homelab.tailscaleServe.routes = [
+            {
+              service = "svc:cache";
+              target = "http://127.0.0.1:5000";
+            }
             {
               service = "svc:calibre";
               target = "http://10.0.0.7:8083";

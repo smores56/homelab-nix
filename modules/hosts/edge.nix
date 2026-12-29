@@ -2,7 +2,7 @@
 {
   flake.nixosConfigurations.smoresnet = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
-    modules = (with config.flake.modules.nixos; [ base deploy edge ]) ++ [
+    modules = (with config.flake.modules.nixos; [ base deploy edge cache ]) ++ [
       {
         networking.hostName = "smoresnet";
         homelab.base = {
