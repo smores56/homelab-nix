@@ -7,7 +7,9 @@
         networking.hostName = "comin-test";
         system.stateVersion = "26.05";
         nix.settings.experimental-features = [ "nix-command" "flakes" ];
-        boot.loader.systemd-boot.enable = true;
+        # QEMU boots the kernel directly; a bootloader would fail to install on
+        # the VM disk during comin's switch-to-configuration.
+        boot.loader.grub.enable = false;
         # Placeholder for the plain toplevel; qemu-vm overrides it in the VM variant.
         fileSystems."/" = {
           device = "/dev/disk/by-label/nixos";
