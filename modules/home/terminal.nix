@@ -1,8 +1,22 @@
-{ ... }:
+{ inputs, ... }:
+let
+  mkZjstatus = pkgs:
+    # Upstream calls craneLib.path on its own flake source, which Nix 2.20
+    # rejects in pure evaluation; give the same source tree and vendor the
+    # lockfile directly.
+    inputs.zjstatus.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs (_: {
+      src = inputs.zjstatus;
+      cargoArtifacts = null;
+      cargoVendorDir = pkgs.rustPlatform.importCargoLock {
+        lockFile = "${inputs.zjstatus}/Cargo.lock";
+      };
+    });
+in
 {
   flake.modules.homeManager.terminal =
     { config, lib, pkgs, ... }:
     let
+      zjstatus = mkZjstatus pkgs;
       zellijTerminal = pkgs.writeShellApplication {
         name = "zellij-terminal";
         runtimeInputs = [
@@ -68,7 +82,7 @@
       };
 
       # The layout resolves file:zjstatus from the Zellij data plugin directory.
-      xdg.dataFile."zellij/plugins/zjstatus.wasm".source = "${pkgs.zellijPlugins.zjstatus}";
+      xdg.dataFile."zellij/plugins/zjstatus.wasm".source = "${zjstatus}/bin/zjstatus.wasm";
 
       programs.ghostty = {
         enable = true;
@@ -95,4 +109,12 @@
         run ${zjstatusPermissions}/bin/zjstatus-permissions
       '';
     };
+
+  perSystem = { pkgs, ... }: {
+    packages.zjstatus = mkZjstatus pkgs;
+    checks.zjstatus-plugin = pkgs.runCommand "check-zjstatus-plugin" { } ''
+      test -s ${mkZjstatus pkgs}/bin/zjstatus.wasm
+      touch $out
+    '';
+  };
 }

@@ -6,6 +6,7 @@ set -euo pipefail
 schemes_dir=$1
 out=$2
 home_dir=$3
+editor_themes_dir=$4
 
 mkdir -p "$out"
 
@@ -36,15 +37,18 @@ for file in "$schemes_dir"/*.yaml; do
     esac
   done < <(awk '
     function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
-    function unquote(s, q) {
+    function unquote(s, q, rest, idx) {
       s = trim(s)
-      if (length(s) >= 2) {
+      if (length(s) >= 1) {
         q = substr(s, 1, 1)
-        if ((q == "\"" || q == "\047") && substr(s, length(s), 1) == q) {
-          s = substr(s, 2, length(s) - 2)
+        if (q == "\"" || q == "\047") {
+          rest = substr(s, 2)
+          idx = index(rest, q)
+          if (idx > 0) return substr(rest, 1, idx - 1)
         }
       }
-      return s
+      sub(/[[:space:]]*#.*$/, "", s)
+      return trim(s)
     }
     /^name:/ { print "name=" unquote(substr($0, index($0, ":") + 1)) }
     /^[[:space:]]*base[0-9A-Fa-f][0-9A-Fa-f]:/ {
@@ -63,9 +67,14 @@ for file in "$schemes_dir"/*.yaml; do
   ((ok)) || continue
   [[ -n $name ]] || name=$slug
 
+  editor=$(editor_theme "$slug")
+  # Only offer schemes Mitos has a built-in theme to inherit from.
+  if [[ ! -f "$editor_themes_dir/$editor.toml" ]]; then
+    continue
+  fi
+
   dir="$out/$slug"
   mkdir -p "$dir"
-  editor=$(editor_theme "$slug")
 
   {
     printf '# %s\n' "$name"
