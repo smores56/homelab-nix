@@ -1,0 +1,19 @@
+# Nix build results
+/result
+/result-*
+
+# Local task worktrees and direnv
+/.worktrees/
+/.direnv/
+
+# Editor and OS noise
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+.DS_Store
+
+# Never commit decrypted secrets or local keys
+*.dec.yaml
+*.agekey
