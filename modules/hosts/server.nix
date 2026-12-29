@@ -8,6 +8,7 @@
       guests
       storage
       backups
+      github-capture
       beszel-agent
       gpu-host
       tailscale-serve

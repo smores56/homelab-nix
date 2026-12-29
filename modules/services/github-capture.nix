@@ -1,0 +1,168 @@
+# Weekly GitHub capture into /var/srv/github as the dataset owner. The package
+# wraps nixpkgs' github-backup with a credential-stripping git shim, askpass
+# helper and the dataset/manifest guards; the token comes from the host's
+# systemd credential file and never appears in argv or .git/config.
+{ inputs, config, lib, ... }:
+let
+  mkPackage = pkgs: pkgs.callPackage ../../packages/github-capture/package.nix { };
+in
+{
+  flake.modules.nixos.github-capture =
+    { config, lib, pkgs, ... }:
+    let
+      cfg = config.homelab.githubCapture;
+    in
+    {
+      options.homelab.githubCapture = {
+        enable = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Enable the weekly GitHub account capture on this host.";
+        };
+        package = lib.mkOption {
+          type = lib.types.package;
+          default = mkPackage pkgs;
+          description = "GitHub capture package.";
+        };
+        root = lib.mkOption {
+          type = lib.types.str;
+          default = "/var/srv/github";
+          description = "Dataset directory holding the archive (owner smores).";
+        };
+        rawRoot = lib.mkOption {
+          type = lib.types.str;
+          default = "/var/srv";
+          description = "Mountpoint whose filesystem holds the archive.";
+        };
+        owner = lib.mkOption {
+          type = lib.types.str;
+          default = "smores56";
+          description = "GitHub account owner to capture.";
+        };
+        secretFile = lib.mkOption {
+          type = lib.types.str;
+          default = "/run/secrets/host-jobs-github-token";
+          description = ''
+            Host file holding the GitHub PAT. It is copied to the service's
+            systemd credentials directory as `github-token`.
+          '';
+        };
+        user = lib.mkOption {
+          type = lib.types.str;
+          default = "smores";
+          description = "Service user, which must own the dataset.";
+        };
+        group = lib.mkOption {
+          type = lib.types.str;
+          default = "smores";
+          description = "Service group.";
+        };
+      };
+
+      config = lib.mkIf cfg.enable {
+        systemd.services.github-capture = {
+          description = "Capture the GitHub account into /srv/github";
+          documentation = [ "https://github.com/smores56/homelab" ];
+          wants = [ "network-online.target" ];
+          after = [
+            "network-online.target"
+            "sops-install-secrets.service"
+          ];
+          unitConfig.RequiresMountsFor = [ cfg.rawRoot ];
+          environment = {
+            GITHUB_CAPTURE_ROOT = cfg.root;
+            GITHUB_CAPTURE_RAW_ROOT = cfg.rawRoot;
+            GITHUB_OWNER = cfg.owner;
+            HOME = "/tmp";
+          };
+          serviceConfig = {
+            Type = "oneshot";
+            User = cfg.user;
+            Group = cfg.group;
+            ExecStart = lib.getExe cfg.package;
+            LoadCredential = [ "github-token:${cfg.secretFile}" ];
+            TimeoutStartSec = 21600;
+            UMask = "0077";
+            NoNewPrivileges = true;
+            PrivateTmp = true;
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            ProtectKernelTunables = true;
+            ProtectKernelModules = true;
+            ProtectControlGroups = true;
+            ProtectClock = true;
+            ProtectHostname = true;
+            LockPersonality = true;
+            RestrictRealtime = true;
+            RestrictSUIDSGID = true;
+            SystemCallArchitectures = "native";
+            ReadWritePaths = [ cfg.root ];
+          };
+        };
+
+        systemd.timers.github-capture = {
+          description = "Weekly GitHub capture into /srv/github";
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = "Sat *-*-* 21:00:00";
+            AccuracySec = "1m";
+            Persistent = true;
+            Unit = "github-capture.service";
+          };
+        };
+      };
+    };
+
+  perSystem = { pkgs, ... }:
+    let
+      package = mkPackage pkgs;
+      host = inputs.nixpkgs.lib.nixosSystem {
+        system = "x86_64-linux";
+        modules = [
+          config.flake.modules.nixos.github-capture
+          {
+            system.stateVersion = "26.05";
+            networking.hostName = "github-capture-check";
+            boot.loader.systemd-boot.enable = true;
+            fileSystems."/" = {
+              device = "/dev/null";
+              fsType = "ext4";
+            };
+            homelab.githubCapture.enable = true;
+          }
+        ];
+      };
+      c = host.config;
+      svc = c.systemd.services.github-capture;
+      timer = c.systemd.timers.github-capture;
+      require = cond: message: if cond then null else message;
+      errors = lib.filter (x: x != null) [
+        (require (svc.serviceConfig.Type == "oneshot") "github-capture service must be oneshot")
+        (require (svc.serviceConfig.User == "smores" && svc.serviceConfig.Group == "smores") "github-capture must run as the dataset owner")
+        (require (svc.serviceConfig.LoadCredential == [ "github-token:/run/secrets/host-jobs-github-token" ]) "github-capture credential is wrong")
+        (require (svc.serviceConfig.TimeoutStartSec == 21600) "github-capture timeout must be six hours")
+        (require svc.serviceConfig.NoNewPrivileges "github-capture NoNewPrivileges is missing")
+        (require svc.serviceConfig.PrivateTmp "github-capture PrivateTmp is missing")
+        (require (svc.serviceConfig.UMask == "0077") "github-capture UMask is wrong")
+        (require (svc.serviceConfig.ReadWritePaths == [ "/var/srv/github" ]) "github-capture write path is wrong")
+        (require (svc.unitConfig.RequiresMountsFor == [ "/var/srv" ]) "github-capture mount ordering is wrong")
+        (require (svc.environment.GITHUB_CAPTURE_ROOT == "/var/srv/github") "github-capture root environment is wrong")
+        (require (svc.environment.GITHUB_OWNER == "smores56") "github-capture owner environment is wrong")
+        (require (timer.wantedBy == [ "timers.target" ]) "github-capture timer is not installed")
+        (require timer.timerConfig.Persistent "github-capture timer must be persistent")
+        (require (timer.timerConfig.OnCalendar == "Sat *-*-* 21:00:00") "github-capture timer schedule is wrong")
+        (require (timer.timerConfig.Unit == "github-capture.service") "github-capture timer unit is wrong")
+        (require (lib.all (a: a.assertion) c.assertions)
+          "github-capture NixOS assertions failed: ${lib.concatMapStringsSep "; " (a: a.message or "?") (builtins.filter (a: !a.assertion) c.assertions)}")
+      ];
+    in
+    {
+      packages.github-capture = package;
+      checks.github-capture-package = package;
+      checks.github-capture =
+        if errors != [ ] then
+          throw "github-capture check failed: ${lib.concatStringsSep "; " errors}"
+        else
+          pkgs.writeText "check-github-capture" "ok\n";
+    };
+}
