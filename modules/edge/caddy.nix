@@ -1,0 +1,254 @@
+{ config, lib, ... }:
+let
+  guests = config.guests;
+
+  edgeCaddy =
+    { config, lib, pkgs, ... }:
+    let
+      cfg = config.homelab.edge.caddy;
+      site = pkgs.callPackage ../../packages/edge-site/package.nix { };
+      apex = cfg.domain;
+      cacheHost = "cache.${apex}";
+      recoveryHost = "recovery.${apex}";
+      staticHosts = [
+        apex
+        "www.${apex}"
+        "resume.${apex}"
+        "keyboards.${apex}"
+        "bootstrap.${apex}"
+        "mta-sts.${apex}"
+        recoveryHost
+        cacheHost
+      ];
+      tls = ''
+        tls {
+          key_type p384
+          protocols tls1.2 tls1.3
+          issuer acme {
+            disable_http_challenge
+          }
+        }
+      '';
+      vhost = extra: {
+        logFormat = null;
+        extraConfig = tls + extra;
+      };
+      guestUpstream = g: cfg.guestUpstreams.${g.domain} or "${g.address}:${toString g.port}";
+      guestVhosts = lib.mapAttrs' (
+        _: g:
+        lib.nameValuePair g.domain (vhost ''
+          encode zstd gzip
+          reverse_proxy ${guestUpstream g}
+        '')
+      ) (lib.filterAttrs (_: g: g.domain != null) guests);
+      guestDomains = map (g: g.domain) (
+        lib.filter (g: g.domain != null) (lib.attrValues guests)
+      );
+    in
+    {
+      options.homelab.edge.caddy = {
+        domain = lib.mkOption {
+          type = lib.types.str;
+          default = "sammohr.dev";
+          description = "Public base domain for the edge's owned sites and redirects.";
+        };
+        acmeEmail = lib.mkOption {
+          type = lib.types.str;
+          default = "sam@sammohr.dev";
+          description = "ACME account contact address. Not a secret.";
+        };
+        cacheUpstream = lib.mkOption {
+          type = lib.types.str;
+          default = "https://cache.invalid";
+          description = ''
+            Upstream URL for cache.<domain>, the Harmonia cache on smortress
+            reached over Tailscale (its Service address). The placeholder is
+            replaced by the coordinator with the real tailnet Service URL.
+          '';
+        };
+        guestUpstreams = lib.mkOption {
+          type = lib.types.attrsOf lib.types.str;
+          default = { };
+          description = ''
+            Optional per-domain reverse_proxy URL overrides for guest metadata.
+            Without an override a guest is proxied to its microVM address and
+            port. The coordinator sets the Tailscale Service URLs here when the
+            edge reaches server guests through Tailscale Services.
+          '';
+        };
+        guestProxy = {
+          enable = lib.mkOption {
+            type = lib.types.bool;
+            default = true;
+            description = ''
+              Generate public Caddy virtual hosts for guests whose metadata has
+              a domain. Disable this if the host composes the generic
+              flake.modules.nixos.proxy module instead, to avoid duplicate
+              Caddy definitions for the same domain.
+            '';
+          };
+        };
+        resumeUrl = lib.mkOption {
+          type = lib.types.str;
+          default = "https://github.com/smores56/resume/releases/latest/download/samuel-mohr-resume.pdf";
+          description = "Target of the 302 resume redirect.";
+        };
+        keyboardsUrl = lib.mkOption {
+          type = lib.types.str;
+          default = "https://github.com/smores56/keyboards";
+          description = "Target of the 301 keyboards redirect.";
+        };
+        bootstrapTarget = lib.mkOption {
+          type = lib.types.str;
+          default = "https://github.com/smores56/homelab-nix";
+          description = ''
+            Target of the 302 bootstrap installer redirect. The old
+            dotfiles bootstrap script was removed with mise; the coordinator
+            should point this at the replacement installer or drop the name
+            from DNS if no replacement exists.
+          '';
+        };
+        recoveryReaderPort = lib.mkOption {
+          type = lib.types.port;
+          default = 9898;
+          description = "Loopback port of the recovery reader gate (must match homelab.edge.recovery.readerPort).";
+        };
+        recoveryCopypartyPort = lib.mkOption {
+          type = lib.types.port;
+          default = 3923;
+          description = "Loopback port of copyparty behind the recovery gate (must match homelab.edge.recovery.copypartyPort).";
+        };
+      };
+
+      config = lib.mkMerge [
+        {
+          services.caddy = {
+            enable = lib.mkDefault true;
+            openFirewall = lib.mkForce false;
+            enableReload = lib.mkDefault false;
+            email = lib.mkDefault cfg.acmeEmail;
+            globalConfig = ''
+              admin off
+              auto_https disable_redirects
+            '';
+            virtualHosts = {
+              ${apex} = vhost ''
+                encode zstd gzip
+                root * ${site}
+                header {
+                  Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                  Referrer-Policy "strict-origin-when-cross-origin"
+                  X-Content-Type-Options "nosniff"
+                }
+                @collage path /collage.jpg /collage-small.jpg
+                handle @collage {
+                  rewrite * /sammohr.dev{uri}
+                  file_server
+                }
+                handle / {
+                  rewrite * /sammohr.dev/index.html
+                  file_server
+                }
+                handle {
+                  file_server
+                }
+              '';
+              "www.${apex}" = vhost ''
+                header X-Robots-Tag noindex
+                redir https://${apex}{uri} 301
+              '';
+              "resume.${apex}" = vhost ''
+                header X-Robots-Tag noindex
+                redir ${cfg.resumeUrl} 302
+              '';
+              "keyboards.${apex}" = vhost ''
+                header X-Robots-Tag noindex
+                redir ${cfg.keyboardsUrl} 301
+              '';
+              "bootstrap.${apex}" = vhost ''
+                header X-Robots-Tag noindex
+                redir ${cfg.bootstrapTarget} 302
+              '';
+              "mta-sts.${apex}" = vhost ''
+                respond /.well-known/mta-sts.txt <<POLICY
+                version: STSv1
+                mode: testing
+                max_age: 86400
+                mx: us1-smtp.messagingengine.com
+                mx: us2-smtp.messagingengine.com
+
+                POLICY
+                respond 404
+              '';
+              ${recoveryHost} = vhost ''
+                forward_auth 127.0.0.1:${toString cfg.recoveryReaderPort} {
+                  uri /auth
+                  header_up X-Original-URI {http.request.uri}
+                  header_up X-Real-IP {remote_host}
+                }
+                header X-Robots-Tag noindex
+                header Cache-Control "private, no-store"
+                handle /lock {
+                  reverse_proxy 127.0.0.1:${toString cfg.recoveryReaderPort}
+                }
+                handle {
+                  reverse_proxy 127.0.0.1:${toString cfg.recoveryCopypartyPort} {
+                    header_up -Authorization
+                  }
+                }
+              '';
+              ${cacheHost} = vhost ''
+                @cache path /nix-cache-info /*.narinfo /nar/*
+                handle @cache {
+                  reverse_proxy ${cfg.cacheUpstream}
+                }
+                handle {
+                  respond 404
+                }
+              '';
+            };
+          };
+
+          assertions = [
+            {
+              assertion = lib.all (domain: !(lib.elem domain staticHosts)) guestDomains;
+              message = "edge-caddy: a guest domain collides with an edge-owned static site name.";
+            }
+            {
+              assertion = lib.all (domain: config.services.caddy.virtualHosts ? ${domain}) (
+                map (g: g.domain) (lib.filter (g: g.domain != null) (lib.attrValues guests))
+              );
+              message = "edge-caddy: every guest with a domain needs a Caddy virtual host (enable guestProxy or compose flake.modules.nixos.proxy).";
+            }
+            {
+              assertion = !config.services.caddy.openFirewall;
+              message = "edge-caddy: services.caddy.openFirewall must stay false; the edge firewall opens 443/tcp itself.";
+            }
+            {
+              assertion = !config.services.caddy.enableReload;
+              message = "edge-caddy: admin is off, so Caddy must restart rather than reload on change.";
+            }
+          ];
+
+          system.checks = [
+            (pkgs.runCommand "check-edge-caddy-config" { nativeBuildInputs = [ pkgs.caddy ]; } ''
+              set -eu
+              export HOME="$TMPDIR"
+              caddy validate --config ${config.services.caddy.configFile} --adapter caddyfile
+              touch $out
+            '')
+          ];
+        }
+        (lib.mkIf (cfg.guestProxy.enable && guests != { }) {
+          services.caddy.virtualHosts = guestVhosts;
+        })
+      ];
+    };
+in
+{
+  flake.modules.nixos.edge-caddy = edgeCaddy;
+
+  perSystem = { pkgs, ... }: {
+    packages.edge-site = pkgs.callPackage ../../packages/edge-site/package.nix { };
+  };
+}
