@@ -1,0 +1,75 @@
+# Coordinator follow-up: add a `nixpkgs-wallpapers` input to flake.nix and
+# flake.lock. Until then the guest is not declared because modules/guests.nix
+# maps each guest name to inputs."nixpkgs-<name>".
+{ inputs, lib, ... }:
+let
+  address = "10.0.0.4";
+  port = 8485;
+
+  guestModule =
+    { lib, ... }:
+    {
+      services.caddy = {
+        enable = true;
+        enableReload = false;
+        globalConfig = ''
+          auto_https off
+          admin off
+        '';
+        virtualHosts."http://:${toString port}" = {
+          logFormat = null;
+          extraConfig = ''
+            root * /srv/wallpapers
+            file_server browse
+          '';
+        };
+      };
+
+      # /srv/wallpapers is a read-only share owned by uid 1000 on smortress;
+      # bind all interfaces inside the guest so the edge proxy can reach it.
+      users.users.caddy.isSystemUser = true;
+      users.users.caddy.uid = lib.mkForce 1000;
+      users.groups.caddy.gid = lib.mkForce 1000;
+      systemd.services.caddy.unitConfig.RequiresMountsFor = [ "/srv/wallpapers" ];
+    };
+in
+{
+  config = lib.mkMerge [
+    (lib.mkIf (inputs ? nixpkgs-wallpapers) {
+      guests.wallpapers = {
+        inherit address port;
+        domain = "wallpapers.example.com";
+        module = guestModule;
+      };
+    })
+    {
+      perSystem = { pkgs, ... }: {
+        checks.service-wallpapers =
+          let
+            guest = inputs.nixpkgs.lib.nixosSystem {
+              system = "x86_64-linux";
+              modules = [
+                inputs.microvm.nixosModules.microvm
+                guestModule
+                {
+                  system.stateVersion = "26.05";
+                  networking.hostName = "wallpapers-check";
+                }
+              ];
+            };
+            cfg = guest.config;
+            vhost = cfg.services.caddy.virtualHosts."http://:8485";
+          in
+          assert cfg.services.caddy.enable;
+          assert cfg.services.caddy.enableReload == false;
+          assert lib.hasInfix "root * /srv/wallpapers" vhost.extraConfig;
+          assert lib.hasInfix "file_server browse" vhost.extraConfig;
+          assert cfg.users.users.caddy.isSystemUser;
+          assert cfg.users.users.caddy.uid == 1000;
+          assert cfg.users.groups.caddy.gid == 1000;
+          assert builtins.filter (a: !a.assertion) cfg.assertions == [ ];
+          pkgs.runCommand "check-service-wallpapers" { } "touch $out";
+      };
+    }
+  ];
+}
