@@ -578,8 +578,6 @@ in
     module = mkImmichGuest g.port;
   };
 
-  flake.modules.nixos.storage.services.sanoid.datasets."tank/immich".daily = 7;
-
   perSystem = { pkgs, ... }: {
     checks.immich =
       let

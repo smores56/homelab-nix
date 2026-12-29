@@ -160,7 +160,11 @@ let
           sources = [ "/raw/files" "/state/syncthing" ];
         };
         photos = {
-          sources = [ "/raw/photos" "/state/immich" ];
+          sources = [
+            "/raw/photos"
+            "/raw/immich-media"
+            "/state/immich"
+          ];
         };
         books = {
           sources = [ "/raw/books" "/state/opdshelf" ];
@@ -218,17 +222,23 @@ let
       ];
 
       sourceRoot = source:
-        if lib.hasPrefix "/raw/" source then
+        if source == "/raw/immich-media" then
           {
-            prefix = "/raw";
+            dataset = "cache";
+            liveMount = "/var/lib/cache";
+            relative = "immich/media";
+          }
+        else if lib.hasPrefix "/raw/" source then
+          {
             dataset = "raw";
             liveMount = "/var/srv";
+            relative = lib.removePrefix "/raw/" source;
           }
         else if lib.hasPrefix "/state/" source then
           {
-            prefix = "/state";
             dataset = "state";
             liveMount = "/var/lib/state";
+            relative = lib.removePrefix "/state/" source;
           }
         else
           throw "homelab.backups: backup source ${source} is outside /raw and /state";
@@ -238,18 +248,17 @@ let
         let
           name = "${unit}-${targetName}";
           snapshotName = "resticprofile-${name}";
-          roots = lib.unique (map sourceRoot job.sources);
-          datasets = map (root: "${cfg.pool}/${root.dataset}") roots;
+          specs = map sourceRoot job.sources;
+          datasets = lib.unique (map (spec: "${cfg.pool}/${spec.dataset}") specs);
           bindPaths = map (
             source:
             let
-              root = sourceRoot source;
-              relative = lib.removePrefix "${root.prefix}/" source;
+              spec = sourceRoot source;
             in
-            "-${root.liveMount}/.zfs/snapshot/${snapshotName}/${relative}:${source}"
+            "-${spec.liveMount}/.zfs/snapshot/${snapshotName}/${spec.relative}:${source}"
           ) job.sources;
           excludes = lib.unique (globalExcludes ++ (job.excludes or [ ]));
-          liveMounts = map (root: root.liveMount) roots;
+          liveMounts = lib.unique (map (spec: spec.liveMount) specs);
           requiredMounts = liveMounts ++ lib.optional (target.mount != null) target.mount;
           cleanupMounts = map (
             mount: "${pkgs.util-linux}/bin/umount ${lib.escapeShellArg mount} >/dev/null 2>&1 || true"
@@ -452,9 +461,14 @@ let
           ];
         };
         photos = {
-          sources = [ "/raw/photos" "/state/immich" ];
+          sources = [
+            "/raw/photos"
+            "/raw/immich-media"
+            "/state/immich"
+          ];
           roots = [
             "raw"
+            "cache"
             "state"
           ];
         };
@@ -601,17 +615,23 @@ let
                 source:
                 let
                   root =
-                    if lib.hasPrefix "/raw/" source then
-                      { prefix = "/raw"; live = "/var/srv"; }
+                    if source == "/raw/immich-media" then
+                      { live = "/var/lib/cache"; relative = "immich/media"; }
+                    else if lib.hasPrefix "/raw/" source then
+                      { live = "/var/srv"; relative = lib.removePrefix "/raw/" source; }
                     else
-                      { prefix = "/state"; live = "/var/lib/state"; };
-                  relative = lib.removePrefix "${root.prefix}/" source;
+                      { live = "/var/lib/state"; relative = lib.removePrefix "/state/" source; };
                 in
-                "-${root.live}/.zfs/snapshot/${snapshotName}/${relative}:${source}"
+                "-${root.live}/.zfs/snapshot/${snapshotName}/${root.relative}:${source}"
               ) job.sources;
               expectedMounts = map (
                 root:
-                if root == "raw" then "/var/srv" else "/var/lib/state"
+                if root == "raw" then
+                  "/var/srv"
+                else if root == "cache" then
+                  "/var/lib/cache"
+                else
+                  "/var/lib/state"
               ) job.roots ++ lib.optional (targetInfo.mount != null) targetInfo.mount;
             in
             [

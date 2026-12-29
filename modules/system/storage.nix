@@ -39,9 +39,9 @@ let
       ];
 
       stateDirs = [
-        { path = "/var/lib/state/immich"; mode = "0755"; user = "root"; group = "root"; }
-        { path = "/var/lib/state/immich/postgres"; mode = "0750"; user = "1000"; group = "1000"; }
-        { path = "/var/lib/state/immich/dumps"; mode = "0750"; user = "1000"; group = "1000"; }
+        { path = "/var/lib/state/immich"; mode = "0750"; user = "1000"; group = "1000"; }
+        { path = "/var/lib/state/immich/postgres"; mode = "0700"; user = "71"; group = "71"; }
+        { path = "/var/lib/state/immich/dumps"; mode = "0700"; user = "71"; group = "71"; }
         { path = "/var/lib/state/syncthing"; mode = "0755"; user = "root"; group = "root"; }
         { path = "/var/lib/state/syncthing/config"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/syncthing/versions"; mode = "0750"; user = "1000"; group = "1000"; }
