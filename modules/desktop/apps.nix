@@ -16,6 +16,7 @@
           "1password"
           "1password-cli"
           "discord"
+          "discord-unwrapped"
           "fastmail-desktop"
           "obsidian"
           "steam"
@@ -32,6 +33,7 @@
         customAllowedBrowsers = [
           "zen"
           "zen-bin"
+          "zen-beta"
         ];
       };
 

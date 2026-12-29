@@ -2,7 +2,7 @@
 {
   flake.nixosConfigurations.smorespro = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
-    modules = (with config.flake.modules.nixos; [ base deploy ]) ++ [
+    modules = (with config.flake.modules.nixos; [ base deploy desktop ]) ++ [
       {
         networking.hostName = "smorespro";
         homelab.base = {

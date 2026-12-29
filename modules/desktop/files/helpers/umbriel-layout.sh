@@ -106,7 +106,7 @@ default_browser_desktop() {
         *.desktop) ;;
         *) desktop= ;;
     esac
-    printf '%s\n' "${desktop:-zen.desktop}"
+    printf '%s\n' "${desktop:-zen-beta.desktop}"
 }
 
 # desktop_value <desktop-id> <Key>: a field from the desktop entry, searched

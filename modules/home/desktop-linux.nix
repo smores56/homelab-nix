@@ -158,10 +158,10 @@
         enable = true;
         defaultApplications = {
           "inode/directory" = "dev.noctalia.luciole.desktop";
-          "text/html" = "zen.desktop";
-          "x-scheme-handler/http" = "zen.desktop";
-          "x-scheme-handler/https" = "zen.desktop";
-          "x-scheme-handler/about" = "zen.desktop";
+          "text/html" = "zen-beta.desktop";
+          "x-scheme-handler/http" = "zen-beta.desktop";
+          "x-scheme-handler/https" = "zen-beta.desktop";
+          "x-scheme-handler/about" = "zen-beta.desktop";
           "application/x-terminal-emulator" = "com.mitchellh.ghostty.desktop";
           "x-scheme-handler/terminal" = "com.mitchellh.ghostty.desktop";
           "x-scheme-handler/mailto" = "com.fastmail.Fastmail.desktop";

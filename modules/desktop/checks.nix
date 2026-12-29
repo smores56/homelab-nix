@@ -48,7 +48,7 @@ in
         (require (lib.any (p: lib.getName p == "luciole") desktop.xdg.portal.extraPortals) "luciole is not an extra portal")
         (require (desktop.programs._1password-gui.enable && desktop.programs._1password.enable) "1Password CLI/GUI are not enabled")
         (require (desktop.programs._1password-gui.polkitPolicyOwners == [ "smores" ]) "1Password polkit policy owners are wrong")
-        (require (desktop.programs._1password-gui.customAllowedBrowsers == [ "zen" "zen-bin" ]) "1Password custom browser allowlist is wrong")
+        (require (desktop.programs._1password-gui.customAllowedBrowsers == [ "zen" "zen-bin" "zen-beta" ]) "1Password custom browser allowlist is wrong")
         (require (desktop.programs.steam.enable && !desktop.programs.steam.remotePlay.openFirewall && !desktop.programs.steam.dedicatedServer.openFirewall && !desktop.programs.steam.localNetworkGameTransfers.openFirewall) "Steam module or firewall defaults are wrong")
         (require (desktop.programs.yubikey-manager.enable) "yubikey-manager is not enabled")
         (require (desktop.services.fprintd.enable && !desktop.services.fprintd.enablePam) "fprintd must be enabled without global PAM integration")
@@ -198,7 +198,7 @@ in
           gtk4=${homeCfg.xdg.configFile."gtk-4.0/gtk.css".source}
 
           grep -q '^inode/directory=dev.noctalia.luciole.desktop$' "$mime"
-          grep -q '^x-scheme-handler/https=zen.desktop$' "$mime"
+          grep -q '^x-scheme-handler/https=zen-beta.desktop$' "$mime"
           grep -q '^x-scheme-handler/mailto=com.fastmail.Fastmail.desktop$' "$mime"
           grep -q '^application/pdf=org.gnome.Evince.desktop$' "$mime"
           grep -q '^text/calendar=com.fastmail.Fastmail.desktop$' "$mime"

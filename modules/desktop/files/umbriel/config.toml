@@ -81,7 +81,7 @@ default_position = { x = 0, y = 0, anchor = "center" }
 # focus_on_activate is false, so without this the tab opens behind the current
 # window.
 [[window_rule]]
-match.app_id = "^zen$"
+match.app_id = "^zen-beta$"
 default_scrolling_column = "browsers"
 default_scrolling_column_order = 10
 default_column_display = "tabbed"
