@@ -152,7 +152,7 @@ bandwidth. DNS stays in OpenTofu outside this flake.
 
 ## Phase 1 status
 
-Phase 1 builds the repository skeleton and CI; no physical machine is
+Phase 1 built the repository skeleton and CI; no physical machine is
 switched yet. It includes:
 
 - flake-parts + import-tree layout, base NixOS module, guest template with
@@ -160,15 +160,20 @@ switched yet. It includes:
   and `smoresnet`;
 - `packages.all-checks` (the `nix build .#all-checks` gate), `default.nix`
   for comin, CI with one required `check`, Dependabot, and the SOPS layout;
-- `comin-test`, a throwaway local QEMU/KVM VM on `smorespro`.
+- `comin-test`, a throwaway local QEMU/KVM VM on `smorespro` built from the
+  same configuration comin deploys, with its own store image so host store
+  paths cannot leak in unregistered.
 
 The Phase 1 gate is proven on `comin-test`:
 
-- a merge to `main` reaches the VM without manual steps;
+- a merge to `main` reaches the VM without manual steps and deploys a new
+  generation;
 - a broken change is blocked by CI;
-- a change that builds but fails to start sends a page;
-- `nixos-rebuild --rollback` restores the VM;
-- an unchanged rebuild runs no tests again.
+- a change that builds but fails to switch sends a page to `/fail`;
+- `nixos-rebuild switch --rollback --profile-name comin --no-reexec`
+  restores the previous generation (comin stores generations under
+  `system-profiles/comin`, and `--no-reexec` avoids needing `/etc/nixos`);
+- an unchanged `nix build .#all-checks` runs no builds again.
 
 **Phase 2+ (not implemented):** rebuild the existing behaviors as NixOS,
 Home Manager, microVM service and agent features, including backups and the

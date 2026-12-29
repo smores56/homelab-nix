@@ -5,8 +5,8 @@ the laptop user, services and agents isolated in microVMs, comin-driven
 updates from `main`, and SOPS-encrypted secrets.
 
 This repository is under active migration and replaces an older homelab
-setup. No physical machine runs it yet; Phase 1 builds the flake skeleton,
-CI, and a throwaway comin test VM.
+setup. No physical machine runs it yet; Phase 1 built the flake skeleton,
+CI, and a throwaway comin test VM, and its gate passed.
 
 ## Machines
 
@@ -68,11 +68,15 @@ checks on pull requests; merging to `main` lets comin update each machine.
 
 ## Phase 1 comin VM
 
-Phase 1 includes `comin-test`, a throwaway local QEMU/KVM VM on `smorespro`.
-It exercises the update path before any real machine moves: a merge to
-`main` reaches the VM through comin, a broken change is blocked by CI, a
-change that builds but fails to start pages, `nixos-rebuild --rollback`
-restores it, and an unchanged rebuild runs no tests again. See
+Phase 1 included `comin-test`, a throwaway local QEMU/KVM VM on `smorespro`.
+It proved the update path before any real machine moves: a merge to `main`
+reached the VM through comin and deployed a marker file, a broken change was
+blocked by CI, a change that built but failed during switch paged
+`/page/fail`, and rollback restored the previous generation with
+`nixos-rebuild switch --rollback --profile-name comin --no-reexec`.
+comin keeps generations in its own system profile, so rollback uses
+`--profile-name comin`; `--no-reexec` avoids rebuilding `nixos-rebuild` from
+`/etc/nixos`. An unchanged rebuild does not rerun tests. See
 [Phase 1 status](docs/architecture.md#phase-1-status).
 
 ## Secrets
