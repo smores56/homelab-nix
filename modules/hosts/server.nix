@@ -2,9 +2,56 @@
 {
   flake.nixosConfigurations.smortress = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
-    modules = (with config.flake.modules.nixos; [ base deploy guests storage backups beszel-agent ]) ++ [
+    modules = (with config.flake.modules.nixos; [
+      base
+      deploy
+      guests
+      storage
+      backups
+      beszel-agent
+      tailscale-serve
+    ]) ++ [
       {
         networking.hostName = "smortress";
+        # Warpgate's guest reaches the host's SSH target through its tap
+        # gateway address (169.254.244.87).
+        networking.firewall.interfaces.vm-2dd55c81.allowedTCPPorts = [ 22 ];
+        homelab.tailscaleServe.routes = [
+          {
+            service = "svc:opds";
+            target = "http://10.0.0.7:8083";
+          }
+          {
+            service = "svc:immich";
+            target = "http://10.0.0.2:2283";
+          }
+          {
+            service = "svc:navidrome";
+            target = "http://10.0.0.3:4533";
+          }
+          {
+            service = "svc:dashboard";
+            target = "http://10.0.0.6:8090";
+          }
+          {
+            service = "svc:wallpapers";
+            target = "http://10.0.0.4:8485";
+          }
+          {
+            service = "svc:root-access";
+            target = "http://10.0.0.50:8091";
+          }
+          {
+            service = "svc:access";
+            target = "https+insecure://10.0.0.50:18020";
+          }
+          {
+            service = "svc:access";
+            protocol = "tcp";
+            port = 2222;
+            target = "tcp://10.0.0.50:18021";
+          }
+        ];
         homelab.base = {
           users.smores.authorizedKeys = [
             "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBCJSfpDlTHnr5KOVXdZSDb5zT+Ak8zVDw0AVBJFZ6DHxHvFJ+6R2sUquzxuZITISySF1qEVZ60g7D5zrK7nzIC4dFO3LsjwXzK78uoE0D0gIH2EMi9mcoITWoIpMpVKZ4w== smores@smortress"
