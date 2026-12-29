@@ -26,6 +26,7 @@ in
       dpEdid = pkgs.callPackage ../../packages/dp-edid-reprobe/package.nix { };
       nativeManifest = pkgs.writeText "com.1password.1password.json"
         homeCfg.home.file.".mozilla/native-messaging-hosts/com.1password.1password.json".text;
+      zenPackages = builtins.filter (p: lib.getName p == "zen-beta") desktop.environment.systemPackages;
       desktopHelpers = {
         layout = homeCfg.home.file.".local/bin/umbriel-layout".source;
         move = homeCfg.home.file.".local/bin/umbriel-move".source;
@@ -64,6 +65,7 @@ in
         (require (desktop.security.pam.services.sudo.rules.auth ? faillock_authfail && desktop.security.pam.services.sudo.rules.auth ? faillock_authsucc) "sudo faillock rules are missing")
         (require (desktop.systemd.services."polkit-agent-helper@".serviceConfig.PrivateDevices == false && desktop.systemd.services."polkit-agent-helper@".serviceConfig.ProtectHome == "read-only") "polkit helper u2f sandbox relaxation is missing")
         (require (desktop.environment.etc."u2f_mappings".mode == "0644") "u2f_mappings mode is not 0644")
+        (require (builtins.length zenPackages == 1) "Zen is not installed exactly once")
         (require (desktop.systemd.services ? stremio
           && desktop.systemd.services.stremio.environment.CASTING_DISABLED == "1"
           && desktop.systemd.services.stremio.environment.APP_PATH == "/var/lib/state/stremio"
@@ -185,6 +187,21 @@ in
           grep -q '^\[preferred\]$' "$portal"
           grep -q '^default=umbriel;gtk$' "$portal"
           grep -q '^org.freedesktop.impl.portal.FileChooser=luciole;gtk$' "$portal"
+          touch $out
+        '';
+
+      checks.desktop-zen-policies = pkgs.runCommand "check-desktop-zen-policies"
+        {
+          nativeBuildInputs = [ pkgs.gnugrep ];
+          zen = builtins.head zenPackages;
+        }
+        ''
+          set -eu
+          for file in "$zen"/lib/zen-bin-*/distribution/policies.json; do
+            grep -q '"installation_mode":"force_installed"' "$file"
+            grep -q '1password-x-password-manager' "$file"
+            grep -q 'p11-kit-trust.so' "$file"
+          done
           touch $out
         '';
 

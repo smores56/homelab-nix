@@ -5,13 +5,33 @@
     let
       stremio = pkgs.stremio-service;
       zenAvailable = inputs ? zen-browser;
-      zenPackage =
-        inputs.zen-browser.packages.${pkgs.stdenv.hostPlatform.system}.default.override {
-          extraPolicies.ExtensionSettings."{d634138d-c276-4fc8-924b-40a0ea21d284}" = {
-            installation_mode = "force_installed";
-            install_url = "https://addons.mozilla.org/firefox/downloads/latest/1password-x-password-manager/latest.xpi";
-          };
+      zenPolicies = {
+        ExtensionSettings."{d634138d-c276-4fc8-924b-40a0ea21d284}" = {
+          installation_mode = "force_installed";
+          install_url = "https://addons.mozilla.org/firefox/downloads/latest/1password-x-password-manager/latest.xpi";
         };
+        # Keep the Zen policy that routes certificate verification through the
+        # system trust store.
+        SecurityDevices."System Trust" = "${pkgs.p11-kit}/lib/pkcs11/p11-kit-trust.so";
+      };
+      zenPolicyFile = pkgs.writeText "zen-policies.json" (
+        builtins.toJSON { policies = zenPolicies; }
+      );
+      # The Zen package passes extraPolicies to the inner build, but the outer
+      # Firefox wrapper rewrites distribution/policies.json with its own empty
+      # default. Install our merged policy file in the final package again.
+      zenPackage =
+        (inputs.zen-browser.packages.${pkgs.stdenv.hostPlatform.system}.default.override {
+          extraPolicies = zenPolicies;
+        }).overrideAttrs (old: {
+          buildCommand = (old.buildCommand or "") + ''
+            for dir in "$out"/lib/zen-bin-*; do
+              mkdir -p "$dir/distribution"
+              rm -f "$dir/distribution/policies.json"
+              ln -s ${zenPolicyFile} "$dir/distribution/policies.json"
+            done
+          '';
+        });
     in
     {
       # NixOS hosts do not enable unfree globally; allow only the personal
