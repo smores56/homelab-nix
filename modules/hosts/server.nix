@@ -115,6 +115,14 @@
           };
 
           homelab.cache.enable = true;
+          homelab.gpu.host = {
+            enable = true;
+            iommu = "amd";
+            deviceIds = [
+              "10de:2204"
+              "10de:1aef"
+            ];
+          };
 
           # Build the other machines on the server so Harmonia can serve
           # their closures as well as its own.

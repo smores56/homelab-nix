@@ -143,10 +143,20 @@ let
           default = false;
           description = "Install nvidia-settings in the headless guest.";
         };
+
+        cudaCapabilities = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ "8.6" ];
+          description = ''
+            CUDA compute capabilities to build. The server's RTX 3090 is
+            sm_86; avoid building all NVIDIA archs in CI and on the host.
+          '';
+        };
       };
 
       config = lib.mkIf cfg.enable {
         nixpkgs.config.allowUnfree = lib.mkDefault true;
+        nixpkgs.config.cudaCapabilities = cfg.cudaCapabilities;
 
         microvm.devices = map (path: {
           bus = "pci";
@@ -246,6 +256,7 @@ in
           (guest.hardware.nvidia.open == true)
           (guest.hardware.nvidia.branch == "stable")
           (guest.hardware.graphics.enable == true)
+          (guest.nixpkgs.config.cudaCapabilities == [ "8.6" ])
           (!guest.hardware.nvidia-container-toolkit.enable)
           (map (d: d.path) guest.microvm.devices == [
             "0000:01:00.0"
