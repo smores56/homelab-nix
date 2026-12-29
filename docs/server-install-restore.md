@@ -179,7 +179,10 @@ applies the top-level modes and default ACLs on first boot (or re-run
 3. **State (`/var/lib/state`)** — copy the live base from `$SRC/state/` into
    `/var/lib/state/`, excluding obsolete paths (`opdshelf`, old
    `agent/feeds`, `agent/media`, `.migrate` markers) unless the private
-   inventory says a specific directory holds data worth keeping. Ownership:
+   inventory says a specific directory holds data worth keeping.
+   `/var/lib/state` itself is `root:root` 0751 so systemd-tmpfiles can create
+   and chown the nested state directories safely; do not restore 1000
+   ownership on that parent. Ownership:
    - `immich/postgres`, `immich/dumps`: top-level `1000:1000` 0750, dirs
      `71:71` 0700. The new guest pins PostgreSQL 17: verify
      `immich/postgres/PG_VERSION` is `17` and that the fresh old-server

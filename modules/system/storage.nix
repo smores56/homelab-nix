@@ -152,7 +152,9 @@ let
             (dir "/var/lib/restic/hdd" "0755" "root" "root")
             "L+ /srv - - - - /var/srv"
             (dir "/var/srv" "0751" "root" "root")
-            (dir "/var/lib/state" "0750" "1000" "1000")
+            # Root-owned parent so systemd-tmpfiles can create and chown the
+            # nested root, 1000, 967, and 71 state directories safely.
+            (dir "/var/lib/state" "0751" "root" "root")
           ]
           ++ map (group: dir "/var/srv/${group}" "0750" "smores" "smores") rawGroups
           ++ map (group: acl "/var/srv/${group}" rawGroupAcl) rawAclGroups
@@ -240,6 +242,8 @@ in
         throw "storage check failed: cache target tmpfiles rule"
       else if !(hasRule "d /var/srv 0751 root root") then
         throw "storage check failed: /var/srv must be root-owned so raw groups cannot be renamed"
+      else if !(hasRule "d /var/lib/state 0751 root root") then
+        throw "storage check failed: /var/lib/state must be root-owned for nested state tmpfiles"
       else if !(hasRule "A+ /var/srv/photos") || !(hasRule "u:967:rX") then
         throw "storage check failed: ACL tmpfiles rule"
       else if hasRule "A+ /var/srv/github" || hasRule "A+ /var/srv/wallpapers" then
