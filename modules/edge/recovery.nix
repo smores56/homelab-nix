@@ -6,7 +6,7 @@
       cfg = config.homelab.edge.recovery;
       # restic's go-fuse looks up fusermount3 on PATH. Point it at the
       # setuid NixOS wrapper (programs.fuse.enable) rather than the plain
-      # fuse3 binary, while CAP_SYS_ADMIN and /dev/fuse remain granted.
+      # fuse3 binary; the wrapper supplies mount privileges itself.
       fuseWrapperPath = pkgs.runCommand "recovery-fuse-wrapper-path" { } ''
         mkdir -p "$out/bin"
         ln -s ${config.security.wrapperDir}/fusermount3 "$out/bin/fusermount3"
@@ -156,13 +156,13 @@
             RuntimeDirectoryPreserve = "yes";
             CacheDirectory = "recovery";
             CacheDirectoryMode = "0700";
-            # restic mounts the read-only FUSE view; the setuid fusermount3
-            # wrapper needs NoNewPrivileges off, and CAP_SYS_ADMIN plus
-            # /dev/fuse match the old container's mount capability.
+            # restic mounts the read-only FUSE view through the setuid
+            # fusermount3 wrapper, so NoNewPrivileges stays off and /dev/fuse
+            # is allowed. Do not add AmbientCapabilities or restrict
+            # CapabilityBoundingSet: a CAP_SYS_ADMIN-only bounding set makes
+            # fusermount3's mount fail with EPERM.
             DeviceAllow = [ "/dev/fuse rw" ];
             PrivateDevices = false;
-            AmbientCapabilities = [ "CAP_SYS_ADMIN" ];
-            CapabilityBoundingSet = [ "CAP_SYS_ADMIN" ];
             NoNewPrivileges = false;
             ProtectSystem = "strict";
             ProtectHome = true;
