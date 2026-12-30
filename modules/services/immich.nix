@@ -263,6 +263,12 @@ let
           enable = true;
           package = lib.mkForce pkgs.postgresql_17;
           dataDir = cfg.databaseDir;
+          # The restored Immich cluster has VectorChord 1.5.0 installed.
+          # Nixpkgs ships 1.1.1, which Immich 4.0 rejects as a downgrade.
+          extensions = lib.mkForce (ps: [
+            ps.pgvector
+            (pkgs.callPackage ../../packages/vchord/package.nix { })
+          ]);
         };
 
         # Stock nightly logical dump, matching the old 21:00 schedule. The old
@@ -520,6 +526,12 @@ let
         {
           ok = c.services.postgresql.dataDir == defaults.databaseDir;
           msg = "services.postgresql.dataDir";
+        }
+        {
+          ok = lib.any (
+            p: (p.pname or "") == "vchord" && lib.versionAtLeast p.version "1.5.0"
+          ) c.services.postgresql.finalPackage.installedExtensions;
+          msg = "VectorChord 1.5.0 extension package (for restored Immich cluster)";
         }
         {
           ok = lib.versions.major c.services.postgresql.package.version == "17";
