@@ -295,7 +295,7 @@ let
             UMask = "0077";
             TimeoutStartSec = 900;
             ImportCredential = [ cfg.mail.credential ];
-            ExecStart = "${pkgs.isync}/bin/mbsync -c ${mbsyncConfig}";
+            ExecStart = "${pkgs.isync}/bin/mbsync -c ${mbsyncConfig} -a";
             ReadWritePaths = [
               cfg.emailDir
               cfg.stateDir
@@ -332,7 +332,8 @@ let
             config = {
               statusPath = "${cfg.stateDir}/vdirsyncer/status";
               general = { };
-              pairs.fastmail = {
+              # vdirsyncer rejects a pair and storage sharing a name.
+              pairs.fastmail-sync = {
                 a = "fastmail";
                 b = "local";
                 collections = [ "from a" ];
@@ -564,6 +565,7 @@ in
               "COLLECTORS_MAIL_PASSWORD"
             ]
             && lib.hasInfix "mbsync -c" collectors.systemd.services.mbsync.serviceConfig.ExecStart
+            && lib.hasSuffix " -a" collectors.systemd.services.mbsync.serviceConfig.ExecStart
             && lib.elem "timers.target" collectors.systemd.timers.mbsync.wantedBy
             && collectors.systemd.timers.mbsync.timerConfig.OnCalendar == "*-*-* *:00/15:00"
             && collectors.systemd.timers.mbsync.timerConfig.Persistent == true;
@@ -577,7 +579,10 @@ in
             collectors.services.vdirsyncer.enable
             && job.forceDiscover
             && job.config.statusPath == "/var/lib/state/collectors/vdirsyncer/status"
-            && job.config.pairs.fastmail.collections == [ "from a" ]
+            && !(job.config.pairs ? fastmail)
+            && job.config.pairs.fastmail-sync.a == "fastmail"
+            && job.config.pairs.fastmail-sync.b == "local"
+            && job.config.pairs.fastmail-sync.collections == [ "from a" ]
             && job.config.storages.fastmail.url == "https://caldav.fastmail.com/dav/"
             && job.config.storages.fastmail.username == "owner@example.com"
             && job.config.storages.fastmail.read_only == true
