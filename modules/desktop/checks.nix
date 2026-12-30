@@ -66,6 +66,7 @@ in
         (require (lib.any (p: lib.getName p == "onepassword-mcp-alias") desktop.environment.systemPackages) "1Password MCP PATH alias is missing")
         (require (desktop.programs.steam.enable && !desktop.programs.steam.remotePlay.openFirewall && !desktop.programs.steam.dedicatedServer.openFirewall && !desktop.programs.steam.localNetworkGameTransfers.openFirewall) "Steam module or firewall defaults are wrong")
         (require (desktop.programs.yubikey-manager.enable) "yubikey-manager is not enabled")
+        (require (!desktop.services.pcscd.enable) "pcscd must stay off so libfido2 only enumerates the HID FIDO transport")
         (require (desktop.services.fprintd.enable && !desktop.services.fprintd.enablePam) "fprintd must be enabled without global PAM integration")
         (require (desktop.services.pipewire.enable && desktop.services.pipewire.pulse.enable && desktop.services.pipewire.alsa.enable) "PipeWire is not enabled")
         (require (desktop.networking.networkmanager.enable && desktop.networking.networkmanager.dns == "systemd-resolved" && desktop.services.resolved.enable) "NetworkManager/systemd-resolved are not configured")

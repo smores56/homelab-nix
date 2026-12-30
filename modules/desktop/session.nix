@@ -14,6 +14,13 @@
       programs.noctalia.recommendedServices.enable = true;
       programs.dconf.enable = true;
       programs.yubikey-manager.enable = true;
+      # yubikey-manager pulls in pcscd, but laptop FIDO2 is HID-only as on the
+      # old image. YubiKey 5.8 also exposes FIDO over CCID, so libfido2 would
+      # see the key twice (/dev/hidraw0 and pcsc://slot0) and pam_u2f would
+      # socket-activate pcscd on every auth, delaying the touch prompt until
+      # the first touch may already have been spent. Keep pcscd off so the key
+      # starts waiting immediately and asks for one touch.
+      services.pcscd.enable = lib.mkForce false;
 
       services.greetd = {
         enable = true;
