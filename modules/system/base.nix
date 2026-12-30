@@ -293,7 +293,7 @@
         assertions = [
           {
             assertion = !config.services.openssh.openFirewall;
-            message = "base: services.openssh.openFirewall must stay false; port 22 is tailnet-only.";
+            message = "base: services.openssh.openFirewall must stay false; port 22 is opened only by the firewall module (tailnet, or the temporary edge migration break-glass).";
           }
           {
             assertion = lib.all (iface: iface == "lo") config.networking.firewall.trustedInterfaces;

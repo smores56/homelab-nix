@@ -84,10 +84,13 @@ comin keeps generations in its own system profile, so rollback uses
 
 Secrets are SOPS-encrypted files under `secrets/`, one file per service or
 machine, with access rules in `.sops.yaml`; never commit plaintext secrets
-or local decryption keys. Each host decrypts only its own secrets on the
-host at activation time and passes them to guests as systemd credentials.
-Secrets never go in the Nix store: treat the repository and the Nix store as
-public, because the cache can serve any path built from this repo.
+or local decryption keys. Each host decrypts its host secrets at activation
+time and passes them to guests as systemd credentials. During the migration,
+`smortress` and `smoresnet` reuse the old shared machine age identity, so
+either can decrypt `smortress.yaml`, `smoresnet.yaml` and `cache.yaml`; split
+them to per-host identities after cutover. Secrets never go in the Nix store:
+treat the repository and the Nix store as public, because the cache can serve
+any path built from this repo.
 
 ## Documentation
 
@@ -95,4 +98,6 @@ public, because the cache can serve any path built from this repo.
   secrets, cache, and current phase status.
 - [Server install and restore](docs/server-install-restore.md) — all-btrfs
   layout, temporary copy, install, restore map and verification.
+- [Edge install and carry-over](docs/edge-install.md) — BIOS VPS layout, VM
+  rehearsal, carry-over restore and cutover verification.
 - [Contributor and agent rules](AGENTS.md) — scope, workflow and gate.

@@ -64,6 +64,15 @@ let
           # device in mirroredBoots).
           efiSupport = lib.mkDefault false;
         };
+
+        # The VPS disk is virtio (/dev/vda); NixOS does not include virtio
+        # storage modules in the initrd by default, so the stage-1 mount of
+        # /dev/disk/by-partlabel/disk-main-root would time out without these.
+        boot.initrd.availableKernelModules = [
+          "virtio_pci"
+          "virtio_blk"
+          "virtio_scsi"
+        ];
       };
     };
 in
@@ -104,6 +113,14 @@ in
         {
           ok = !c.boot.loader.systemd-boot.enable;
           msg = "systemd-boot disabled";
+        }
+        {
+          ok = builtins.all (m: builtins.elem m c.boot.initrd.availableKernelModules) [
+            "virtio_pci"
+            "virtio_blk"
+            "virtio_scsi"
+          ];
+          msg = "virtio storage modules in initrd";
         }
       ];
     in

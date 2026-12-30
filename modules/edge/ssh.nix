@@ -12,7 +12,8 @@
           default = true;
           description = ''
             Allow root only over SSH. The edge has no interactive user account;
-            the public NIC never opens port 22.
+            by default the public NIC never opens port 22 (only the temporary
+            migration break-glass option can open it).
           '';
         };
         authorizedKeys = lib.mkOption {
@@ -33,6 +34,31 @@
             enable = lib.mkDefault true;
             openFirewall = lib.mkForce false;
             authorizedKeysInHomedir = false;
+            # Preserve the old edge's host-key paths (RSA, Ed25519 and the
+            # ECDSA key at ssh_host_ecdsa_key rather than NixOS's default
+            # ssh_host_ecdsa_nistp384_key name) plus the stock post-quantum
+            # key. Setting hostKeys replaces the nixpkgs default list, so
+            # keep all of them explicitly.
+            hostKeys = [
+              {
+                type = "rsa";
+                bits = 3072;
+                path = "/etc/ssh/ssh_host_rsa_key";
+              }
+              {
+                type = "ed25519";
+                path = "/etc/ssh/ssh_host_ed25519_key";
+              }
+              {
+                type = "ecdsa";
+                bits = 256;
+                path = "/etc/ssh/ssh_host_ecdsa_key";
+              }
+              {
+                type = "mldsa44-ed25519";
+                path = "/etc/ssh/ssh_host_mldsa44_ed25519_key";
+              }
+            ];
             settings = {
               PasswordAuthentication = lib.mkForce false;
               KbdInteractiveAuthentication = lib.mkForce false;

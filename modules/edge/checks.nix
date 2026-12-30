@@ -11,6 +11,19 @@ let
     ];
   };
   edge = edgeSystem.config;
+  edgeBreakGlassSystem = inputs.nixpkgs.lib.nixosSystem {
+    system = "x86_64-linux";
+    modules = [
+      config.flake.modules.nixos.base
+      config.flake.modules.nixos.edge
+      {
+        networking.hostName = "smoresnet";
+        homelab.edge.network.breakGlassPublicSsh = true;
+      }
+    ];
+  };
+  edgeBreakGlass = edgeBreakGlassSystem.config;
+  host = inputs.self.nixosConfigurations.smoresnet.config;
   site = edgeSystem.pkgs.callPackage ../../packages/edge-site/package.nix { };
   guestDomains = map (g: g.domain) (
     lib.filter (g: g.domain != null) (lib.attrValues config.guests)
@@ -65,10 +78,36 @@ in
         fail "recovery-reader service is missing"
       else if !(edge.systemd.services ? recovery-copyparty) then
         fail "recovery-copyparty service is missing"
+      else if !(lib.all
+        (path: lib.any (k: k.path == path) edge.services.openssh.hostKeys)
+        [
+          "/etc/ssh/ssh_host_ed25519_key"
+          "/etc/ssh/ssh_host_ecdsa_key"
+          "/etc/ssh/ssh_host_rsa_key"
+        ]) then
+        fail "old SSH host key paths are not all configured"
       else
         pkgs.runCommand "check-edge-modules-eval" { } ''
           touch $out
         '';
+
+    checks.edge-break-glass =
+      if edgeBreakGlass.networking.firewall.allowedTCPPorts == [ 22 443 ] then
+        pkgs.runCommand "check-edge-break-glass" { } ''
+          touch $out
+        ''
+      else
+        throw "edge-break-glass: expected [ 22 443 ], got ${builtins.toJSON edgeBreakGlass.networking.firewall.allowedTCPPorts}";
+
+    # Temporary host-level firewall guard for the migration break-glass.
+    # Update this expected list (and remove the check) when break-glass is removed.
+    checks.edge-host-firewall =
+      if host.networking.firewall.allowedTCPPorts == [ 22 443 ] then
+        pkgs.runCommand "check-edge-host-firewall" { } ''
+          touch $out
+        ''
+      else
+        throw "edge-host-firewall: expected temporary break-glass [ 22 443 ], got ${builtins.toJSON host.networking.firewall.allowedTCPPorts}";
 
     checks.edge-caddy-config = pkgs.runCommand "check-edge-caddy-config"
       {

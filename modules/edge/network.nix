@@ -43,6 +43,17 @@
             accept pings without a rate limit.
           '';
         };
+        breakGlassPublicSsh = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = ''
+            Temporary migration break-glass: open public TCP 22 for key-only
+            root SSH in case Tailscale access is lost during the reinstall.
+            Remove this option and its host setting once Tailscale access is
+            verified; the final edge firewall exposes only TCP 443 (plus UDP
+            41641 and ICMP ping).
+          '';
+        };
       };
 
       options.homelab.edge.tailscale = {
@@ -91,16 +102,19 @@
           };
 
           # Public edge firewall: 443/tcp for Caddy, 41641/udp for Tailscale,
-          # ICMP echo only, and SSH only on tailscale0. Port 80 is never open.
-          # All ports are forced so a composed base or guest module cannot
-          # silently add a public listener.
+          # ICMP echo, and SSH only on tailscale0; the temporary
+          # breakGlassPublicSsh option also opens public 22/tcp. Port 80 is
+          # never open. All ports are forced so a composed base or guest
+          # module cannot silently add a public listener.
           firewall = {
             enable = lib.mkDefault true;
             allowPing = lib.mkForce true;
             pingLimit = lib.mkIf (cfg.pingLimit != null) cfg.pingLimit;
             allowedTCPPortRanges = lib.mkForce [ ];
             allowedUDPPortRanges = lib.mkForce [ ];
-            allowedTCPPorts = lib.mkForce [ 443 ];
+            allowedTCPPorts = lib.mkForce (
+              lib.optionals cfg.breakGlassPublicSsh [ 22 ] ++ [ 443 ]
+            );
             allowedUDPPorts = lib.mkForce [ config.services.tailscale.port ];
             interfaces.${tailscaleInterface} = {
               allowedTCPPorts = lib.mkForce [ 22 ];
@@ -128,8 +142,8 @@
             message = "edge-network: port 80 must stay closed; Caddy uses TLS-ALPN-01 on 443 only.";
           }
           {
-            assertion = !(lib.elem 22 config.networking.firewall.allowedTCPPorts);
-            message = "edge-network: port 22 is tailnet-only (tailscale0), not public.";
+            assertion = cfg.breakGlassPublicSsh || !(lib.elem 22 config.networking.firewall.allowedTCPPorts);
+            message = "edge-network: port 22 is tailnet-only (tailscale0), not public, unless the temporary break-glass option is enabled.";
           }
           {
             assertion = lib.all (iface: iface == "lo") config.networking.firewall.trustedInterfaces;
