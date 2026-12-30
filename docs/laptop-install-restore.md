@@ -330,10 +330,9 @@ for the carry-over restore before first boot.
    `~/.local/opt/opencode-desktop`, its user desktop entry, old hicolor icons
    and old `ai.opencode.opencode` Flatpak data after confirming the nixpkgs
    package works.
-4. Launch each nixpkgs app once, close it, then migrate any app state that is
-   restored from the existing backups per
-   `~/Documents/laptop-app-data-migration.md` (Krita, VLC, Fastmail; keep
-   native state for Discord, Obsidian, 1Password, Zen, Steam and GIMP).
+4. Launch each nixpkgs app once, close it, then set it up or restore optional
+   app state from existing backups (Krita, VLC, Fastmail; keep native state
+   for Discord, Obsidian, 1Password, Zen, Steam and GIMP).
 5. Verify Tailscale: if `/var/lib/tailscale` was restored, check
    `tailscale status`; otherwise join with `sudo tailscale up --ssh=false
    --operator=smores` and update the tailnet policy for the new address. Keep
