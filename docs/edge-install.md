@@ -2,10 +2,11 @@
 
 Operational procedure for moving `smoresnet` from the old Fedora CoreOS/bootc
 edge to NixOS on the RackNerd BIOS VPS. There is no temporary VPS: the live
-install wipes the disk directly, so the VM rehearsal, console/ISO check and
-carry-over backup are gates before any write to the live disk. Private live
-facts, backup manifests and recovery-kit material stay outside this public
-repository.
+install wipes the disk directly, so the VM rehearsal, carry-over backup and
+remote-access setup are gates before any write to the live disk. The
+2026-12-30 cutover used the kexec path below; RackNerd web console access
+remains the emergency recovery path. Private live facts, backup manifests and
+recovery-kit material stay outside this public repository.
 
 ## Target layout
 
@@ -18,17 +19,18 @@ repository.
   `192.236.188.65`, interface `eth0`, no DHCP, no predictable interface names,
   DNS `8.8.8.8` (`modules/edge/network.nix`). DNS records and the public
   address stay unchanged.
-- **Firewall:** the final firewall exposes TCP `443` (Caddy), UDP `41641`
+- **Firewall:** the firewall exposes TCP `443` (Caddy), UDP `41641`
   (Tailscale) and ICMP ping, with SSH `22/tcp` only on `tailscale0`. Port 80
-  is never opened; Caddy uses ACME TLS-ALPN-01 on 443 only. During the
-  migration **only**, `homelab.edge.network.breakGlassPublicSsh = true` also
-  opens public TCP 22 for key-only root SSH; remove it (and the option/checks)
-  once Tailscale access is verified so the final TCP exposure is only 443.
+  is never opened; Caddy uses ACME TLS-ALPN-01 on 443 only. The temporary
+  `breakGlassPublicSsh` option used during the 2026-12-30 cutover has been
+  removed; public TCP exposure is only 443. A future reinstall that needs
+  public SSH before Tailscale is restored must add and later remove its own
+  temporary firewall rule.
 - **SSH:** root only, key only (`PermitRootLogin = "prohibit-password"`),
   authorized keys in `authorized_keys.d` (`modules/edge/ssh.nix`,
-  `modules/hosts/edge.nix`). After the break-glass removal, the public NIC
-  does not accept SSH; only `tailscale0` does. The old ECDSA, Ed25519 and RSA
-  host key paths are configured so restored old keys stay effective.
+  `modules/hosts/edge.nix`). The public NIC does not accept SSH; only
+  `tailscale0` does. The old ECDSA, Ed25519 and RSA host key paths are
+  configured so restored old keys stay effective.
 - **Caddy:** admin off, reload disabled, P-384 leaves with TLS 1.2/1.3,
   virtual hosts for the apex and edge-owned names, `photos`, `calibre`,
   `wallpapers`, `cache`, and the forward-auth `recovery` reader
@@ -39,14 +41,18 @@ repository.
 
 ## Before cutting over
 
-1. **RackNerd console/ISO check (mandatory, operator-run):** open the RackNerd
-   web console and confirm it works and that mounting/booting a NixOS
-   installer ISO and booting back from the disk are available before touching
-   the live disk. The live install below uses this console/ISO path, not a
-   remote kexec from the tailnet (the kexec RAM installer has no Tailscale or
-   static-network config and loses the old edge's only SSH path). If the
-   console/ISO path is unavailable, stop and wait for the provider; there is
-   no temporary VPS fallback.
+1. **Remote access and recovery path:** kexec drops Tailscale, so the live
+   cutover needs a temporary key-only public SSH path to the old edge and a
+   way back in if it fails. During the 2026-12-30 cutover, a runtime-only
+   firewalld rich rule on the old FCOS edge allowed public TCP 22 from
+   `smorespro`'s current IPv4 only, using the existing `id_smortress` key and
+   key-only sshd; verify
+   `ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -i ~/.ssh/id_smortress root@192.236.188.99 true`
+   works first. The root shell must exit 0 for non-interactive SSH: the old
+   FCOS mise hook failed until `/root/.config/shell/env.sh` existed, which
+   made `ssh-copy-id` loop. Keep the RackNerd web console as the emergency
+   fallback; the kexec path does not need an ISO mount. Remove any temporary
+   public firewall rule after cutover.
 2. **Carry-over backup and match:** back up the old edge's identity/state over
    the tailnet and verify every item before the wipe. Stage the backup in an
    owner-only directory (`0700`) or the encrypted recovery kit, never in git or
@@ -183,11 +189,9 @@ and verify:
 - SeaBIOS boots GRUB from the virtio disk and the installed system reaches
   `multi-user.target`;
 - `lsblk`/`findmnt` show the BIOS boot partition and ext4 root on `vda2`;
-- while the migration break-glass is enabled, `nft list ruleset` allows public
-  TCP 22 (key-only root SSH), TCP 443, UDP 41641, ICMP and tailscale-only TCP
-  22, with no public 80; verify the break-glass SSH path works through the
-  forwarded port 2222 with the operator key, and that Caddy listens on 443
-  only. After break-glass removal, only TCP 443 is public;
+- `nft list ruleset` allows public TCP 443, UDP 41641, ICMP and tailscale-only
+  TCP 22, with no public 80 or 22 (the temporary break-glass option used
+  during the live cutover has been removed); Caddy listens on 443 only;
 - `sshd`, `caddy`, `tailscaled` and `comin` are active. In a fresh VM without
   the host age key, sops secret setup fails intentionally, so
   `recovery-reader` retries without credentials, `recovery-copyparty` has no
@@ -198,66 +202,115 @@ Tear down the VM and `/tmp/edge-rehearsal` after recording the evidence.
 
 ## Direct install on the live VPS
 
-Only after every pre-cutover gate above, the operator console/ISO check and
-the VM rehearsal pass. The temporary `breakGlassPublicSsh` setting in
-`modules/hosts/edge.nix` keeps a key-only public SSH fallback open on the new
-system until Tailscale access is verified; it must be removed after cutover.
+The 2026-12-30 cutover used the kexec path below instead of mounting an
+installer ISO. Only proceed after the pre-cutover gates, repo gate and VM
+rehearsal pass. The installer is reached over the temporary key-only public
+SSH path; the kexec RAM installer preserves the old authorized keys and
+static network config, and has no Tailscale. Keep RackNerd console access as
+the emergency recovery path.
 
-1. Take and verify the carry-over backup one last time (Section "Before
-   cutting over"), including checksums and permissions.
+1. Stop old Caddy to quiesce state, keep `tailscaled` up for the old SSH path,
+   and take and verify the carry-over backup one last time (Section "Before
+   cutting over"), including checksums and permissions. Ensure the temporary
+   public SSH rule is restricted to the operator's current source address.
 2. Ensure the edge commit (including the re-encrypted
    `secrets/smoresnet.yaml` and the gate-green configuration) is on `main` and
    that CI's required check passed. comin follows `main` as soon as the new
    system boots.
-3. **Boot the NixOS installer ISO through the RackNerd web console.** Mount
-   the installer ISO via the RackNerd panel, boot it, and in the console/GRUB
-   boot the installer with the static network arguments (matching the old
-   edge): `ip=192.236.188.99::192.236.188.65:255.255.255.192:smoresnet:eth0:none`
-   plus `nameserver=8.8.8.8` and `net.ifnames=0`. In the installer console
-   verify `ip -4 -br addr show` reports `192.236.188.99/26` on `eth0`, and set
-   a throwaway root password:
+3. **Kexec into the RAM installer.** `nixos-anywhere` 1.14.0 has no
+   `--post-kexec-ssh-host`, so run the `kexec` phase separately against the
+   public address. Run from `smorespro` with the rootless Nix wrapper and
+   disable the local SSH agent and multiplexing, which otherwise interfere
+   with `ssh-copy-id`:
 
    ```sh
-   echo 'root:<throwaway>' | chpasswd
-   ```
-
-   Do not use the old tailnet/kexec path: after kexec the minimal RAM
-   installer has no Tailscale and loses the old edge's only SSH route. The ISO
-   leaves `/dev/vda` untouched until disko runs.
-
-4. From `smorespro`, build the installer tool and run `nixos-anywhere` over the
-   installer's public SSH using the same rootless wrapper as the rehearsal
-   (`--phases disko,install` omits kexec and reboot, so `/mnt` and SSH stay
-   reachable):
-
-   ```sh
-   ANYWHERE="$(NIX_BUILD_CORES=2 nix build --no-link --print-out-paths \
+   ANYWHERE="$(NIX_BUILD_CORES=2 flock /tmp/opencode/nix-portable.lock \
+     nix build --no-link --print-out-paths \
      .#nixosConfigurations.smoresnet.pkgs.nixos-anywhere \
      --option max-jobs 1 --cores 2)"
-   NIX_BUILD_CORES=2 SSHPASS='<throwaway>' \
-   NP_RUNTIME=proot nix shell --offline "$ANYWHERE" -c nixos-anywhere \
+   env -u SSH_AUTH_SOCK NIX_BUILD_CORES=2 NP_RUNTIME=proot \
+     nix shell --offline "$ANYWHERE" -c nixos-anywhere \
      --flake .#smoresnet \
      --target-host root@192.236.188.99 \
      --ssh-port 22 \
+     --ssh-option IdentityAgent=none \
+     --ssh-option ControlMaster=no \
+     --ssh-option ControlPath=none \
      --ssh-option UserKnownHostsFile=/tmp/edge-installer-known-hosts \
      --ssh-option StrictHostKeyChecking=accept-new \
-     --env-password \
      -i "$HOME/.ssh/id_smortress" \
-     --phases disko,install \
+     --phases kexec \
      --build-on local \
-     --no-disko-deps \
      --no-substitute-on-destination \
      --option max-jobs 1 \
      --option cores 2
    ```
 
-   If disko or the installer does not start, stop and recover through the
-   RackNerd console/ISO before retrying; never run a second blind wipe.
+   The kexec installer inherits the old authorized keys and writes the old
+   static address/routes from the machine's MAC into its systemd-networkd
+   config (in the live cutover: `ens3` `192.236.188.99/26`, default via
+   `192.236.188.65`). Verify over public SSH before touching the disk:
 
-5. **Restore carry-over before first boot.** Copy the archive to the installer
-   (`scp` with the installer root password/known-hosts file) and unpack it into
-   `/mnt`, then normalize ownership/modes (the private restore helper does the
-   same):
+   ```sh
+   ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes \
+     -i ~/.ssh/id_smortress -o UserKnownHostsFile=/dev/null \
+     -o StrictHostKeyChecking=no root@192.236.188.99 \
+     'hostname; cat /proc/cmdline; ip -4 -br addr show; ip -4 route'
+   ```
+
+   Expect hostname `nixos-installer`, an initrd `init=/nix/store/...-nixos-installer.../init`
+   command line, and the static public address on `ens3`. `/dev/vda` is still
+   the old FCOS layout at this point.
+
+4. **Disko and NixOS install.** Run `nixos-anywhere` again with
+   `--phases disko,install` (no kexec, no reboot) against the same public
+   address. Do not pass `--no-disko-deps`: the minimal kexec installer does not
+   provide disko's dependencies. Use key auth (no `--env-password`):
+
+   ```sh
+   env -u SSH_AUTH_SOCK NIX_BUILD_CORES=2 NP_RUNTIME=proot \
+     nix shell --offline "$ANYWHERE" -c nixos-anywhere \
+     --flake .#smoresnet \
+     --target-host root@192.236.188.99 \
+     --ssh-port 22 \
+     --ssh-option IdentityAgent=none \
+     --ssh-option ControlMaster=no \
+     --ssh-option ControlPath=none \
+     --ssh-option UserKnownHostsFile=/tmp/edge-installer-known-hosts \
+     --ssh-option StrictHostKeyChecking=accept-new \
+     -i "$HOME/.ssh/id_smortress" \
+     --phases disko,install \
+     --build-on local \
+     --no-substitute-on-destination \
+     --option max-jobs 1 \
+     --option cores 2
+   ```
+
+   The install may log a non-fatal `setupSecrets` failure because the machine
+   age key is not restored yet. Verify the target disk before restoring:
+   `vda1` is a ~1 MiB `BIOS boot` partition, `vda2` is ext4
+   `PARTLABEL=disk-main-root` mounted at `/mnt`, the target fstab
+   (`nixos-enter --root /mnt -c 'cat /etc/fstab'`) references
+   `/dev/disk/by-partlabel/disk-main-root` for `/` and has no `/boot` or ESP
+   entry, `/mnt/boot/grub/grub.cfg` and `/mnt/boot/grub/i386-pc` exist, and
+   `/mnt/boot/efi` is absent. Do not resolve target `/etc/static` links from
+   the installer namespace; use `nixos-enter --root /mnt`.
+
+   If disko or the installer does not start, stop and recover through the
+   RackNerd console before retrying; never run a second blind wipe.
+
+5. **Restore carry-over before first boot.** Copy the archive and checksum to
+   the installer (`scp` with the same key/known-hosts options), verify the
+   checksum, and run the private restore helper into `/mnt`:
+
+   ```sh
+   scp ... old-edge.tar old-edge.tar.sha256 root@192.236.188.99:/tmp/
+   ssh ... root@192.236.188.99 \
+     'cd /tmp && sha256sum -c old-edge.tar.sha256 &&
+      bash -s -- /tmp/old-edge.tar /mnt' < restore-carryover.sh
+   ```
+
+   The helper unpacks the archive preserving modes/ownership and normalizes:
    - `/mnt/var/lib/homelab/age/keys.txt` (`0400 root:root`; parents `0711` /
      `0700`), so sops-nix decrypts `secrets/smoresnet.yaml` on first boot.
    - `/mnt/etc/ssh/ssh_host_*` (`0600` private, `0644` public, root-owned), so
@@ -270,8 +323,12 @@ system until Tailscale access is verified; it must be removed after cutover.
      so uid 239 can traverse to `.local/share/caddy/`; preserve modes so Caddy
      reuses its ACME account and certificates instead of reissuing.
 
-   Verify the restored hashes match the backup, then `sync`, unmount/eject the
-   installer ISO via the RackNerd panel, and reboot into the disk.
+   Verify the restored host-key fingerprints and ownership/modes, then `sync`
+   and reboot the installer into the disk. The new NixOS system boots with the
+   static network and the final firewall; public TCP 22 closes unless a
+   temporary break-glass option is configured. Tailscale must come up with the
+   restored state for SSH access; otherwise recover through the RackNerd
+   console.
 
 ## First boot and verification
 
@@ -302,17 +359,21 @@ system until Tailscale access is verified; it must be removed after cutover.
      (`206`/complete content), then `POST /lock` and confirm the next request
      is 401 again. This login/download is an operator gate because the
      password is never stored in the repo or SOPS secrets.
-5. Remove the temporary `homelab.edge.network.breakGlassPublicSsh` setting
-   from `modules/hosts/edge.nix`, the option from `modules/edge/network.nix`,
-   and the temporary break-glass checks from `modules/edge/checks.nix` after
-   Tailscale access is verified. Land that removal on `main` and wait for the
-   edge to switch. Then run an outside TCP scan against `192.236.188.99` (for
-   example `nmap -Pn -p-` from `smorespro` or another external network): only
+5. Run an outside TCP scan against `192.236.188.99` (for example
+   `nmap -Pn -p-` from `smorespro` or another external network): only
    `443/tcp` must be open publicly. UDP `41641` and ICMP remain allowed by
-   design; public SSH 22 and port 80 must fail.
+   design; public SSH 22 and port 80 must fail. The temporary
+   `homelab.edge.network.breakGlassPublicSsh` option, host setting and checks
+   were removed on `main` after the 2026-12-30 cutover; do not leave a
+   permanent public SSH rule in place.
 6. Confirm `comin status --json` reports the edge on the expected `main`
-   commit and `sops-install-secrets` succeeded. After the first green
-   deployment, record the verification evidence in the private status note.
+   commit with `eval_status = "evaluated"`, `build_status = "built"` and
+   `deployer.status = "done"`, and that `sops-install-secrets` succeeded. On
+   the 4 GiB edge confirm `/etc/sysctl.d/60-nixos.conf` sets
+   `vm.overcommit_memory=1`: iets 0.5.1 eagerly maps a 4 GiB evaluator stack
+   and panics on this host without it (upstream `numtide/iets#858`; remove the
+   sysctl once that fix is in the flake). After the first green deployment,
+   record the verification evidence in the private status note.
 
 ## Carry-over backup commands
 
