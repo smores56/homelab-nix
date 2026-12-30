@@ -62,6 +62,10 @@
           );
         in
         {
+          # Standalone Home Manager's auto-upgrade timer is a user unit; keep
+          # it running at boot and after SSH logout on the headless server.
+          users.users.smores.linger = true;
+
           # Warpgate's guest reaches the host's SSH target through its tap
           # gateway address (169.254.244.87).
           networking.firewall.interfaces.${guestIface "warpgate"}.allowedTCPPorts = [ 22 ];

@@ -1,8 +1,8 @@
 # homelab-nix
 
-One Nix flake for a Linux homelab: NixOS hosts, standalone Home Manager for
-the laptop user, services and agents isolated in microVMs, comin-driven
-updates from `main`, and SOPS-encrypted secrets.
+One Nix flake for a Linux homelab: NixOS hosts, standalone Home Manager on
+the server and laptop, services and agents isolated in microVMs,
+comin-driven updates from `main`, and SOPS-encrypted secrets.
 
 This repository is under active migration and replaces an older homelab
 setup. No physical machine runs it yet: Phase 1 built the flake skeleton,

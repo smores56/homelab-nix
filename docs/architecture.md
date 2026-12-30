@@ -1,11 +1,11 @@
 # Architecture
 
 `homelab-nix` describes one Linux homelab in a single Nix flake. NixOS runs
-the server, laptop and edge; standalone Home Manager manages the laptop
-user's home; services and agents run in microVMs; comin applies updates from
-`main`; SOPS and sops-nix handle secrets. This document records the decided
-design. Phases 1 and 2 are implemented; Phase 3 proves the risky hardware
-and VM cases before any real machine moves.
+the server, laptop and edge; standalone Home Manager manages the `smores`
+home on the server and laptop; services and agents run in microVMs; comin
+applies updates from `main`; SOPS and sops-nix handle secrets. This document
+records the decided design. Phases 1 and 2 are implemented; Phase 3 proves
+the risky hardware and VM cases before any real machine moves.
 
 ## Scope
 

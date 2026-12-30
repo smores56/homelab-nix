@@ -245,7 +245,31 @@ ACL-bearing raw groups because POSIX ACLs are part of the access contract.
    systemd-boot, LUKS mapping, and all seven btrfs subvolume mounts
    (`findmnt -t btrfs`, `btrfs subvolume list /`), and confirm sops-nix
    decrypted both host secrets with the restored age key.
-2. Bind a fresh Clevis SSS token (Tang + TPM2, threshold 2) to the new LUKS
+2. Activate standalone Home Manager for `smores` once. The restored home does
+   not include `~/Repos/github.com/smores56/homelab-nix`, and Nix evaluation of
+   the `mitos` input needs `git`, which the minimal host image does not
+   include before the first activation. Clone the repo at the installed
+   commit and build its pinned activation package using `git` from a nix
+   shell:
+
+   ```sh
+   mkdir -p ~/Repos/github.com/smores56
+   nix shell nixpkgs#git -c git clone https://github.com/smores56/homelab-nix.git \
+     ~/Repos/github.com/smores56/homelab-nix
+   nix shell nixpkgs#git -c git -C ~/Repos/github.com/smores56/homelab-nix \
+     checkout 5086b17
+   cd ~/Repos/github.com/smores56/homelab-nix
+   nix shell nixpkgs#git -c nix build \
+     .#homeConfigurations.smortress.activationPackage
+   ./result/activate
+   ```
+
+   The server sets `users.users.smores.linger = true`, so the 15-minute
+   `home-manager-auto-upgrade` user timer keeps running after SSH logout.
+   Verify `loginctl show-user smores -p Linger` reports `Linger=yes` and
+   `systemctl --user is-active home-manager-auto-upgrade.timer` reports
+   `active`.
+3. Bind a fresh Clevis SSS token (Tang + TPM2, threshold 2) to the new LUKS
    header using the homelab Tang endpoint and signing thumbprint from the
    private hardware facts. Inspect the token with
    `clevis luks list -d <luks-device>` (expect Tang + TPM2 pins, threshold 2).
@@ -256,7 +280,7 @@ ACL-bearing raw groups because POSIX ACLs are part of the access contract.
    fallback. Record the new offline passphrase (and the recovery kit's copy of
    the machine age key) in the recovery kit; there is no data-LUKS passphrase
    under all-btrfs.
-3. Check services in this order, stopping to fix any failure before moving on:
+4. Check services in this order, stopping to fix any failure before moving on:
    files/Syncthing (peers paused until verified); photos/Immich (originals,
    Postgres, and dump); books/Calibre (one-time import prompt) and
    music/Navidrome; wallpapers; dashboard/Beszel; access/Warpgate (database,
@@ -264,7 +288,7 @@ ACL-bearing raw groups because POSIX ACLs are part of the access contract.
    inference, collectors) with GPU passthrough proven by ten inference guest
    restarts and the console still usable; and Tailscale Serve routes including
    `svc:cache`.
-4. Run one backup job and verify its snapshot exists in the repository with
+5. Run one backup job and verify its snapshot exists in the repository with
    real content (not an empty raw tree); confirm the transient btrfs snapshot
    directory under `/.snapshots` is gone after the unit finishes. Then
    run/observe all 10 units × 3 targets (ssd, hdd, R2) and restore a sample
@@ -272,6 +296,6 @@ ACL-bearing raw groups because POSIX ACLs are part of the access contract.
    its source roots, check `/.snapshots` for orphaned `resticprofile-*`
    subvolumes while no backup unit is running and delete them with
    `btrfs subvolume delete`.
-5. Only after restore and fresh verified backups succeed, delete the 970
+6. Only after restore and fresh verified backups succeed, delete the 970
    temporary copy and leave the existing `restic-ssd` repository intact.
    Re-run `btrfs scrub start -B /` (or the weekly timer) and confirm no errors.
