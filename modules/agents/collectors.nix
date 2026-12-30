@@ -76,7 +76,7 @@ let
       financePackage = cfg.finance.package;
       mbsyncConfig = pkgs.writeText "mbsyncrc" (mbsyncConfigText cfg cfg.emailDir);
       beetsConfig = pkgs.writeText "beets-config.yaml" (beetsConfigText cfg);
-      sslCertFile = "${pkgs.cacert}/etc/ssl/certs/ca-certificates.crt";
+      sslCertFile = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
       mounts = dirs: lib.concatStringsSep " " dirs;
     in
     {
@@ -333,7 +333,7 @@ let
               statusPath = "${cfg.stateDir}/vdirsyncer/status";
               general = { };
               # vdirsyncer rejects a pair and storage sharing a name.
-              pairs.fastmail-sync = {
+              pairs.fastmail_sync = {
                 a = "fastmail";
                 b = "local";
                 collections = [ "from a" ];
@@ -580,9 +580,9 @@ in
             && job.forceDiscover
             && job.config.statusPath == "/var/lib/state/collectors/vdirsyncer/status"
             && !(job.config.pairs ? fastmail)
-            && job.config.pairs.fastmail-sync.a == "fastmail"
-            && job.config.pairs.fastmail-sync.b == "local"
-            && job.config.pairs.fastmail-sync.collections == [ "from a" ]
+            && job.config.pairs.fastmail_sync.a == "fastmail"
+            && job.config.pairs.fastmail_sync.b == "local"
+            && job.config.pairs.fastmail_sync.collections == [ "from a" ]
             && job.config.storages.fastmail.url == "https://caldav.fastmail.com/dav/"
             && job.config.storages.fastmail.username == "owner@example.com"
             && job.config.storages.fastmail.read_only == true

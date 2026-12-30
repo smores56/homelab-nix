@@ -288,7 +288,7 @@ let
               TERM = "xterm-256color";
               TZ = "America/New_York";
               AGENT_BROWSER_CDP = cfg.browserCdpUrl;
-              SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-certificates.crt";
+              SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
             }
             // proxyEnv
             // {
