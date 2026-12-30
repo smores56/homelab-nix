@@ -17,9 +17,6 @@
         # Public guest names answer on their Tailscale Services on smortress,
         # never on the server's own name/443; the cache Service is the Harmonia
         # backend on smortress (phase 6 DNS/ACL step).
-        # TEMPORARY migration break-glass: remove once Tailscale access to
-        # smoresnet is verified after the reinstall.
-        homelab.edge.network.breakGlassPublicSsh = true;
         homelab.edge.caddy = {
           cacheUpstream = "https://cache.stonecat-jazz.ts.net";
           guestUpstreams = {
