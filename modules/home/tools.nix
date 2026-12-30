@@ -1,6 +1,7 @@
-{ ... }:
+{ inputs, ... }:
 let
   mkSdlc = pkgs: pkgs.callPackage ../../packages/sdlc/package.nix { };
+  mkDfdu = pkgs: inputs.dfdu.packages.${pkgs.stdenv.hostPlatform.system}.default;
 in
 {
   flake.modules.homeManager.tools =
@@ -28,7 +29,7 @@ in
       ] ++ (with pkgs; [
         python315
         yq-go
-        dust
+        (mkDfdu pkgs)
         shellcheck
         shfmt
         actionlint

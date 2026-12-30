@@ -52,6 +52,26 @@
         "type": "github"
       }
     },
+    "dfdu": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798463768,
+        "narHash": "sha256-/V7mHk5MpVU8XxYdhzY/tT7Qj+/poeuFWg36AiDqMEo=",
+        "owner": "jordond",
+        "repo": "dfdu",
+        "rev": "50c6bf38e10978f73376adae556a98fcd6926cb5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jordond",
+        "repo": "dfdu",
+        "type": "github"
+      }
+    },
     "disko": {
       "inputs": {
         "nixpkgs": [
@@ -479,6 +499,7 @@
     "root": {
       "inputs": {
         "comin": "comin",
+        "dfdu": "dfdu",
         "disko": "disko",
         "flake-parts": "flake-parts",
         "home-manager": "home-manager",
