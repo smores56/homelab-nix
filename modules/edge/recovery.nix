@@ -161,12 +161,15 @@
             # is allowed. Do not add AmbientCapabilities or restrict
             # CapabilityBoundingSet: a CAP_SYS_ADMIN-only bounding set makes
             # fusermount3's mount fail with EPERM.
+            #
+            # Keep this unit in the host mount namespace (no ProtectSystem,
+            # ProtectHome or PrivateTmp): the FUSE mount must propagate into
+            # recovery-copyparty's sandboxed mount namespace so the view
+            # symlinks resolve. Mounts from the host propagate into the slave
+            # namespace of the sandboxed copyparty unit.
             DeviceAllow = [ "/dev/fuse rw" ];
             PrivateDevices = false;
             NoNewPrivileges = false;
-            ProtectSystem = "strict";
-            ProtectHome = true;
-            PrivateTmp = true;
             LimitCORE = 0;
             Restart = "always";
             RestartSec = 5;
