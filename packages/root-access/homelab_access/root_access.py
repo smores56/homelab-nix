@@ -1532,15 +1532,24 @@ class WebServer(http.server.ThreadingHTTPServer):
     request_queue_size = 32
 
 
+def _validate_web_bind_host(host: str) -> None:
+    # 0.0.0.0 is only used inside the isolated access guest so the host's
+    # Tailscale Serve proxy can reach the web UI; direct public binds are not
+    # allowed.
+    if host not in ("127.0.0.1", "0.0.0.0"):
+        raise RootAccessError(
+            "the web UI must bind loopback 127.0.0.1 or guest wildcard 0.0.0.0"
+        )
+
+
 def create_web_server(
     app: WebApp,
     *,
     host: str = DEFAULT_BIND_ADDRESS,
     port: int = DEFAULT_BIND_PORT,
 ) -> WebServer:
-    """Create an unprivileged loopback-bound ThreadingHTTPServer."""
-    if host != "127.0.0.1":
-        raise RootAccessError("the web UI must bind loopback 127.0.0.1")
+    """Create an unprivileged ThreadingHTTPServer for loopback or guest use."""
+    _validate_web_bind_host(host)
     return WebServer((host, port), make_handler(app))
 
 
@@ -1574,7 +1583,9 @@ def _load_web_secrets_from(directory: Path) -> WebSecrets:
 
 def web_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="root-access-web")
-    parser.add_argument("--listen", default=None, help="host:port (loopback only)")
+    parser.add_argument(
+        "--listen", default=None, help="host:port (127.0.0.1 or guest wildcard 0.0.0.0)"
+    )
     parser.add_argument("--runtime-dir", default=None)
     parser.add_argument("--assets-dir", default=None)
     parser.add_argument("--socket", default=None)
@@ -1594,8 +1605,7 @@ def web_main(argv: list[str] | None = None) -> int:
                 port = int(port_text)
             except ValueError as exc:
                 raise RootAccessError("--listen port must be an integer") from exc
-            if host != "127.0.0.1":
-                raise RootAccessError("the web UI must bind loopback 127.0.0.1")
+            _validate_web_bind_host(host)
         secrets_config = _env_web_secrets(runtime_dir, env)
         throttle = LoginThrottle()
 

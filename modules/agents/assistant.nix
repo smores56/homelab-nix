@@ -47,7 +47,16 @@ let
     let
       state = lib.escapeShellArg cfg.stateDir;
       owner = "${cfg.user}:${cfg.group}";
-      installDir = mode: path: "install -d -m ${mode} -o ${cfg.user} -g ${cfg.group} ${lib.escapeShellArg path}";
+      # Replace stale config directory symlinks before creating directories.
+      installDir =
+        mode: path:
+        let
+          quoted = lib.escapeShellArg path;
+        in
+        ''
+          if [ -L ${quoted} ]; then rm -f ${quoted}; fi
+          install -d -m ${mode} -o ${cfg.user} -g ${cfg.group} ${quoted}
+        '';
       configFile = pkgs.writeText "opencode-assistant.json" (configText cfg);
       agentsFile = pkgs.writeText "assistant-AGENTS.md" (agentsText cfg);
       todoConfFile = pkgs.writeText "assistant-todo.conf" (todoConfText cfg);

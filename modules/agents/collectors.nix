@@ -183,7 +183,7 @@ let
           };
           credential = lib.mkOption {
             type = lib.types.str;
-            default = "COLLECTORS_FASTMAIL_MAIL_PASSWORD";
+            default = "COLLECTORS_MAIL_PASSWORD";
             description = "Systemd credential name for the Fastmail mail app password.";
           };
         };
@@ -206,7 +206,7 @@ let
           };
           credential = lib.mkOption {
             type = lib.types.str;
-            default = "COLLECTORS_FASTMAIL_CALENDAR_PASSWORD";
+            default = "COLLECTORS_CAL_PASSWORD";
             description = "Systemd credential name for the Fastmail calendar app password.";
           };
         };
@@ -224,7 +224,7 @@ let
           };
           credential = lib.mkOption {
             type = lib.types.str;
-            default = "COLLECTORS_SIMPLEFIN_ACCESS_URL";
+            default = "COLLECTORS_SIMPLEFIN_URL";
             description = "Systemd credential name for the SimpleFIN access URL.";
           };
         };
@@ -549,7 +549,7 @@ in
             in
             lib.hasInfix "Host imap.fastmail.com" text
             && lib.hasInfix "User owner@example.com" text
-            && lib.hasInfix "PassCmd \"cat \\\"$CREDENTIALS_DIRECTORY/COLLECTORS_FASTMAIL_MAIL_PASSWORD\\\"\"" text
+            && lib.hasInfix "PassCmd \"cat \\\"$CREDENTIALS_DIRECTORY/COLLECTORS_MAIL_PASSWORD\\\"\"" text
             && lib.hasInfix "Sync Pull" text
             && lib.hasInfix "Remove Near" text
             && lib.hasInfix "Expunge Near" text
@@ -561,7 +561,7 @@ in
           ok =
             collectors.systemd.services.mbsync.enable
             && collectors.systemd.services.mbsync.serviceConfig.ImportCredential == [
-              "COLLECTORS_FASTMAIL_MAIL_PASSWORD"
+              "COLLECTORS_MAIL_PASSWORD"
             ]
             && lib.hasInfix "mbsync -c" collectors.systemd.services.mbsync.serviceConfig.ExecStart
             && lib.elem "timers.target" collectors.systemd.timers.mbsync.wantedBy
@@ -582,9 +582,9 @@ in
             && job.config.storages.fastmail.username == "owner@example.com"
             && job.config.storages.fastmail.read_only == true
             && job.config.storages.local.path == "/srv/calendar"
-            && lib.any (x: lib.hasInfix "CREDENTIALS_DIRECTORY/COLLECTORS_FASTMAIL_CALENDAR_PASSWORD" x) job.config.storages.fastmail."password.fetch"
+            && lib.any (x: lib.hasInfix "CREDENTIALS_DIRECTORY/COLLECTORS_CAL_PASSWORD" x) job.config.storages.fastmail."password.fetch"
             && collectors.systemd.services."vdirsyncer@fastmail".serviceConfig.ImportCredential == [
-              "COLLECTORS_FASTMAIL_CALENDAR_PASSWORD"
+              "COLLECTORS_CAL_PASSWORD"
             ]
             && lib.hasInfix "vdirsyncer" (joined collectors.systemd.services."vdirsyncer@fastmail".serviceConfig.ExecStart)
             && collectors.systemd.timers."vdirsyncer@fastmail".timerConfig.OnCalendar == "*-*-* *:00/15:00";
@@ -594,7 +594,7 @@ in
           ok =
             collectors.systemd.services.finance.enable
             && collectors.systemd.services.finance.serviceConfig.ImportCredential == [
-              "COLLECTORS_SIMPLEFIN_ACCESS_URL"
+              "COLLECTORS_SIMPLEFIN_URL"
             ]
             && lib.hasSuffix "/bin/collectors-finance" collectors.systemd.services.finance.serviceConfig.ExecStart
             && lib.hasInfix "hledger -f /srv/finance/finance.journal check" (joined collectors.systemd.services.finance.serviceConfig.ExecStartPost)

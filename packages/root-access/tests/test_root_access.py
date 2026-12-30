@@ -464,6 +464,18 @@ def web_server(tmp_path: Path):
         thread.join(2)
 
 
+def test_web_server_allows_guest_wildcard_but_rejects_public_bind(web_server: Any) -> None:
+    wildcard = root_access.create_web_server(web_server.app, host="0.0.0.0", port=0)
+    try:
+        assert wildcard.server_address[0] == "0.0.0.0"
+    finally:
+        wildcard.server_close()
+    with pytest.raises(root_access.RootAccessError):
+        root_access.create_web_server(web_server.app, host="10.0.0.1", port=0)
+    with pytest.raises(root_access.RootAccessError):
+        root_access.create_web_server(web_server.app, host="", port=0)
+
+
 def test_web_requires_login_sets_signed_cookie_and_renders_hosts(web_server: Any) -> None:
     connection = web_server.connection()
     status, headers, body = _request(connection, "GET", "/")

@@ -32,16 +32,19 @@
             exit 1
           }
 
-          # tailscaled may still be starting when this unit runs.
+          # tailscale status exits 0 while tailscaled is still in NoState;
+          # wait for Running so Serve has a netmap to configure.
+          state=""
           ready=0
-          for _ in $(seq 1 30); do
-            if "$tailscale_bin" status --json >/dev/null 2>&1; then
+          for _ in $(seq 1 60); do
+            if state=$("$tailscale_bin" status --json 2>/dev/null | jq -r '.BackendState // ""' 2>/dev/null) \
+              && [ "$state" = "Running" ]; then
               ready=1
               break
             fi
             sleep 1
           done
-          test "$ready" -eq 1 || fail "tailscaled did not become ready"
+          test "$ready" -eq 1 || fail "tailscaled did not become ready (BackendState=${state:-unknown})"
 
           ${routeCommands}
 

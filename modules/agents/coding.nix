@@ -35,7 +35,17 @@ let
     let
       state = lib.escapeShellArg cfg.stateDir;
       owner = "${cfg.user}:${cfg.group}";
-      installDir = mode: path: "install -d -m ${mode} -o ${cfg.user} -g ${cfg.group} ${lib.escapeShellArg path}";
+      # Old container state may symlink config directories into /opt; a
+      # dangling directory symlink makes install -d fail, so replace it.
+      installDir =
+        mode: path:
+        let
+          quoted = lib.escapeShellArg path;
+        in
+        ''
+          if [ -L ${quoted} ]; then rm -f ${quoted}; fi
+          install -d -m ${mode} -o ${cfg.user} -g ${cfg.group} ${quoted}
+        '';
       configFile = pkgs.writeText "opencode-coding.json" (configText cfg.gatewayMcpUrl);
       agentsFile = pkgs.writeText "agent-coding-AGENTS.md" (agentsText cfg);
       sshFile = pkgs.writeText "agent-coding-ssh-config" (sshConfigText cfg);

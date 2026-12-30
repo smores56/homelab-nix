@@ -278,7 +278,7 @@ let
         };
 
         systemd.tmpfiles.rules = [
-          "d ${cfg.stateDir} 0750 immich immich -"
+          "d ${cfg.stateDir} 0751 immich immich -"
           "d ${cfg.databaseDir} 0700 postgres postgres -"
           "d ${cfg.mlCacheDir} 0700 immich immich -"
           "d ${cfg.valkeyDir} 0700 immich immich -"
@@ -301,7 +301,9 @@ let
               RemainAfterExit = true;
               ExecStart = pkgs.writeShellScript "immich-state-dirs" ''
                 set -euo pipefail
-                install -d -m 0750 -o immich -g immich ${lib.escapeShellArg cfg.stateDir}
+                # postgres (uid 71) must traverse the immich-owned parent to
+                # reach its 0700 data directory.
+                install -d -m 0751 -o immich -g immich ${lib.escapeShellArg cfg.stateDir}
                 install -d -m 0700 -o postgres -g postgres ${lib.escapeShellArg cfg.databaseDir}
                 install -d -m 0700 -o postgres -g postgres ${lib.escapeShellArg cfg.dumpsDir}
               '';
@@ -548,7 +550,7 @@ let
           msg = "postgresqlBackup-immich service";
         }
         {
-          ok = lib.elem "d /var/lib/state/immich 0750 immich immich -" c.systemd.tmpfiles.rules
+          ok = lib.elem "d /var/lib/state/immich 0751 immich immich -" c.systemd.tmpfiles.rules
             && lib.elem "d /var/lib/state/immich/postgres 0700 postgres postgres -" c.systemd.tmpfiles.rules;
           msg = "state and Postgres tmpfiles ownership";
         }
@@ -568,6 +570,8 @@ in
     address = "10.0.0.2";
     port = 2283;
     domain = "photos.sammohr.dev";
+    mem = 4096;
+    vcpu = 4;
     module = mkImmichGuest g.port;
   };
 

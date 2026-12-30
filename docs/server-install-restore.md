@@ -190,8 +190,9 @@ r-x and masks out the named-user write entries.
    `/var/lib/state` itself is `root:root` 0751 so systemd-tmpfiles can create
    and chown the nested state directories safely; do not restore 1000
    ownership on that parent. Ownership:
-   - `immich/postgres`, `immich/dumps`: `immich` parent `1000:1000` 0750;
-     the `postgres` and `dumps` directories `71:71` 0700. The old container
+   - `immich/postgres`, `immich/dumps`: `immich` parent `1000:1000` 0751
+     (postgres uid 71 needs traversal); the `postgres` and `dumps`
+     directories `71:71` 0700. The old container
      ran as uid 1000, so the restored PGDATA entries must be made postgres
      owned before first boot: `chown -R 71:71 /var/lib/state/immich/postgres`
      (the stock postgres service runs as uid 71 and will not start with
@@ -215,7 +216,8 @@ r-x and masks out the named-user write entries.
      `agent/local/calendar`: `967:967` 0750.
 4. **Cache (`/var/lib/cache`)** — copy `$SRC/cache/immich/media/` into
    `/var/lib/cache/immich/media/` and `$SRC/cache/agent/model/` into
-   `/var/lib/cache/agent/model/`, owned `1000:1000` 0750. Do not restore
+   `/var/lib/cache/agent/model/`, owned `1000:1000` 0751 (the inference
+   service's DynamicUser needs traversal). Do not restore
    `zot`, `valkey`, `ml-cache`, `mbx`, or the obsolete legacy model/media
    copies; those are rebuilt by their services.
 5. **Warpgate** — under `warpgate` in the restored state tree, with its

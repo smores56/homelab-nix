@@ -43,6 +43,8 @@ let
       networking.hostName = name;
       system.stateVersion = g.stateVersion;
       microvm.hypervisor = "qemu";
+      microvm.mem = lib.mkDefault g.mem;
+      microvm.vcpu = lib.mkDefault g.vcpu;
       microvm.interfaces = [
         {
           type = "tap";
@@ -209,6 +211,8 @@ let
     domain = "test.example.com";
     nixpkgs = "nixpkgs";
     stateVersion = "26.05";
+    mem = 512;
+    vcpu = 1;
     user = name;
     group = name;
     uid = 967;
@@ -238,6 +242,13 @@ let
         in
         guest.microvm.credentialFiles.${cred.credential} == "/run/secrets/${name}-${cname}"
       ) (builtins.attrNames g.credentials);
+      # QEMU fw_cfg names are limited to 55 bytes including the systemd
+      # credential prefix, so longer names make the microVM fail to launch.
+      credentialPrefix = "opt/io.systemd.credentials/";
+      maxCredentialName = 55 - builtins.stringLength credentialPrefix;
+      longCredentials = builtins.filter (
+        credName: builtins.stringLength credName > maxCredentialName
+      ) (builtins.attrNames guest.microvm.credentialFiles);
       networkOk =
         net.address == [ "${g.address}/32" ]
         && net.matchConfig.MACAddress == iface.mac
@@ -251,6 +262,10 @@ let
       throw "guest check failed: ${name} stateVersion"
     else if guest.microvm.hypervisor != "qemu" then
       throw "guest check failed: ${name} hypervisor"
+    else if guest.microvm.mem != g.mem || guest.microvm.vcpu != g.vcpu then
+      throw "guest check failed: ${name} resources"
+    else if longCredentials != [ ] then
+      throw "guest check failed: ${name} credential names exceed QEMU fw_cfg limit: ${lib.concatStringsSep ", " longCredentials}"
     else if iface.type != "tap" || builtins.stringLength iface.id > 15 || !(lib.hasPrefix "02:" iface.mac) then
       throw "guest check failed: ${name} interface"
     else if !guest.networking.useNetworkd then
@@ -444,6 +459,16 @@ in
               type = lib.types.str;
               default = "26.05";
               description = "system.stateVersion for the guest.";
+            };
+            mem = lib.mkOption {
+              type = lib.types.ints.positive;
+              default = 512;
+              description = "Guest RAM in megabytes (microvm.mem).";
+            };
+            vcpu = lib.mkOption {
+              type = lib.types.ints.positive;
+              default = 1;
+              description = "Guest virtual CPU count (microvm.vcpu).";
             };
             user = lib.mkOption {
               type = lib.types.nullOr lib.types.str;

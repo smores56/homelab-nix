@@ -19,6 +19,8 @@ in
     address = "10.0.0.20";
     port = 49374;
     domain = null;
+    mem = 2304;
+    vcpu = 2;
     nixpkgs = "nixpkgs-agent-coding";
     user = null;
     group = null;
@@ -52,6 +54,8 @@ in
     address = "10.0.0.21";
     port = 49376;
     domain = null;
+    mem = 2304;
+    vcpu = 2;
     nixpkgs = "nixpkgs-agent-assistant";
     user = null;
     group = null;
@@ -172,6 +176,8 @@ in
     address = "10.0.0.23";
     port = 9222;
     domain = null;
+    mem = 2304;
+    vcpu = 2;
     nixpkgs = "nixpkgs-agent-browser";
     user = null;
     group = null;
@@ -186,6 +192,8 @@ in
     address = "10.0.0.24";
     port = 8080;
     domain = null;
+    mem = 8192;
+    vcpu = 4;
     nixpkgs = "nixpkgs-inference";
     user = null;
     group = null;
@@ -215,9 +223,9 @@ in
         homelab.agents.collectors.mail.user = "sam.mohr@fastmail.com";
         networking.extraHosts = agentHosts;
         microvm.credentialFiles = {
-          COLLECTORS_FASTMAIL_MAIL_PASSWORD = "/run/secrets/collectors-fastmail-mail-password";
-          COLLECTORS_FASTMAIL_CALENDAR_PASSWORD = "/run/secrets/collectors-fastmail-calendar-password";
-          COLLECTORS_SIMPLEFIN_ACCESS_URL = "/run/secrets/collectors-simplefin-access-url";
+          COLLECTORS_MAIL_PASSWORD = "/run/secrets/collectors-fastmail-mail-password";
+          COLLECTORS_CAL_PASSWORD = "/run/secrets/collectors-fastmail-calendar-password";
+          COLLECTORS_SIMPLEFIN_URL = "/run/secrets/collectors-simplefin-access-url";
         };
         microvm.shares = [
           {
