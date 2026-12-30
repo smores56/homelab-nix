@@ -1,3 +1,47 @@
+diff --git a/apps/desktop/src/session/menu.rs b/apps/desktop/src/session/menu.rs
+index 9b15eff..20e666b 100644
+--- a/apps/desktop/src/session/menu.rs
++++ b/apps/desktop/src/session/menu.rs
+@@ -576,19 +576,16 @@ impl Feature<App> for SessionMenuFeature {
+             .section("session")
+             .when(|s| s.active_session_id().is_some()),
+         );
+-        // Hide until reply, where Desktop archives (`use-session-commands.tsx` `session.archive`,
+-        // opencode#65428): the open root session leaves the sidebar until it replies, on this
+-        // machine only. An archived one is brought back (opencode#66327).
++        // Archive session (`use-session-commands.tsx` `session.archive`, opencode#65428): the open root
++        // session; its tab closes, as archiving it from the sidebar does. It toggles, so the one
++        // shortcut archives a session and brings an archived one back (opencode#66327).
+         builder.add_command(
+             CommandEntry::<App>::from_key(
+                 "session.archive",
+-                opencode_i18n::key!("rune.navigation.hide.verb.reply"),
++                opencode_i18n::key!("command.session.archive"),
+                 crate::commands::order::SESSION_ARCHIVE,
+                 |s, tx| match s.open_root_archived() {
+-                    Some((id, false)) => {
+-                        let server = crate::servers::runtime::active(s).clone();
+-                        crate::shell::navigation::apply_hide(s, &server, &id, 0, "hide:reply", tx);
+-                    }
++                    Some((id, false)) => App::archive_session(s, &id, tx),
+                     Some((id, true)) => App::unarchive_session(s, &id),
+                     None => {}
+                 },
+diff --git a/apps/desktop/src/shell/input/shortcuts.rs b/apps/desktop/src/shell/input/shortcuts.rs
+index 5f44b6b..88bb2a2 100644
+--- a/apps/desktop/src/shell/input/shortcuts.rs
++++ b/apps/desktop/src/shell/input/shortcuts.rs
+@@ -134,8 +134,8 @@ const TABLE: &[Entry] = &[
+         s.close_session_tab_key(tx);
+         true
+     }),
+-    // Hide until reply, where Desktop archives (`use-session-commands.tsx:609-614`, `keybind: "mod+shift+s"`).
+-    // A held key's repeats hide nothing: each would hide the session the last one opened.
++    // Archive the open root session (`use-session-commands.tsx:609-614`, `keybind: "mod+shift+s"`).
++    // A held key's repeats archive nothing: each would archive the session the last one opened.
+     direct(Bind::ArchiveSession, Phase::AfterPlugins, true, |s, tx| {
+         tx.key_repeat() || crate::commands::run_bind(s, Bind::ArchiveSession, tx)
+     }),
 diff --git a/apps/desktop/src/shell/navigation/row_actions.rs b/apps/desktop/src/shell/navigation/row_actions.rs
 index 67ed157..c4d4934 100644
 --- a/apps/desktop/src/shell/navigation/row_actions.rs
@@ -27,6 +71,19 @@ index 67ed157..c4d4934 100644
              "unhide" => super::hide::unhide(s, &srv, &sid),
              hide if apply_hide(s, &srv, &sid, activity, hide, tx) => {}
              section if section.starts_with("sec:") && crate::view::sidebar::sections::run_session_menu(s, &suid, section, tx) => {}
+diff --git a/crates/opencode-ui/src/keymap/mod.rs b/crates/opencode-ui/src/keymap/mod.rs
+index bb3a64d..a510a77 100644
+--- a/crates/opencode-ui/src/keymap/mod.rs
++++ b/crates/opencode-ui/src/keymap/mod.rs
+@@ -341,7 +341,7 @@ fn table() -> Vec<Binding> {
+         scoped(Background, "session.background", key!("command.session.background"), Session, on("ctrl+b")),
+         scoped(Rename, "session.rename", key!("command.session.rename"), Session, on("ctrl+r")),
+         // `use-session-commands.tsx` `session.archive` (opencode#65428), which hides until reply here.
+-        row(ArchiveSession, "session.archive", key!("rune.navigation.hide.verb.reply"), Session, on("mod+shift+s")),
++        row(ArchiveSession, "session.archive", key!("command.session.archive"), Session, on("mod+shift+s")),
+         row(Model, "model.choose", key!("command.model.choose"), Models, view(base::Bind::Model)),
+         row(Agent, "agent.cycle", key!("command.agent.cycle"), Models, view(base::Bind::Agent)),
+         row(AgentBack, "agent.cycle.reverse", key!("command.agent.cycle.reverse"), Models, view(base::Bind::AgentBack)),
 diff --git a/features/session-menu/src/lib.rs b/features/session-menu/src/lib.rs
 index 181c993..cac46ae 100644
 --- a/features/session-menu/src/lib.rs
