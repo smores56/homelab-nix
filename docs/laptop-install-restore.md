@@ -236,6 +236,13 @@ for the carry-over restore before first boot.
    interactive passphrase prompt cannot be answered through `nixos-anywhere`,
    stop before retrying and use the fallback in step 3 rather than running
    disko twice.
+
+   On a macOS source host on the same Wi-Fi (no tailnet needed), install Nix,
+   clone this repo, and use `nix shell nixpkgs#nixos-anywhere -c nixos-anywhere`
+   with `--build-on remote` instead of `--build-on local`. The installer builds
+   the closure on the laptop (the custom `opencode-desktop` package can take
+   ~25 minutes), so keep the laptop plugged in and awake; if that fails before
+   disko runs, use a native `x86_64-linux` host with Nix such as `smortress`.
 3. **Do not reboot into the new system yet.** Fallback if `nixos-anywhere`
    cannot be used: in the installer console run disko from the current `main`
    checkout directly, then `nixos-install --flake <checkout>#smorespro`,
@@ -293,12 +300,18 @@ for the carry-over restore before first boot.
    Umbriel session for `smores`; `Ctrl+Alt+F2` reaches a TTY if the session
    fails.
 2. Activate standalone Home Manager once (then its 15-minute
-   `home-manager-auto-upgrade` timer follows `main`). With the pinned checkout,
-   build and run its activation package so the pinned Home Manager version is
-   used:
+   `home-manager-auto-upgrade` timer follows `main`). The narrowed cutover
+   archive does not include `~/Repos`, so clone the repo and check out the
+   installed commit on first boot, then build and run the pinned activation
+   package:
 
    ```sh
-   nix build ~/Repos/github.com/smores56/homelab-nix#homeConfigurations.smorespro.activationPackage
+   mkdir -p ~/Repos/github.com/smores56
+   nix shell nixpkgs#git -c git clone https://github.com/smores56/homelab-nix.git \
+     ~/Repos/github.com/smores56/homelab-nix
+   cd ~/Repos/github.com/smores56/homelab-nix
+   git checkout ef9ea2c
+   nix build .#homeConfigurations.smorespro.activationPackage
    ./result/activate
    ```
 
