@@ -40,6 +40,7 @@
         SOPS_AGE_KEY_CMD = "${home}/.local/bin/sops-age-key";
         SDLC_REPO = "smores56/ai-sdlc-state";
         AI_SDLC_STATE = "${home}/Repos/github.com/smores56/ai-sdlc-state";
+        HOMELAB_NIX = checkout;
       };
 
       # zsh reads .zshenv even in non-interactive agent shells; bash and zsh rc
@@ -87,7 +88,7 @@
           l = "eza --icons --group-directories-first -lh";
           m = "mkdir -p";
           s = "sdlc list";
-          d = ''home-manager switch --flake "git+file://${checkout}#"(uname -n)'';
+          d = ''home-manager switch --flake "$HOMELAB_NIX#$hostname"'';
           dc = "cd ~/Repos/github.com/smores56/homelab-nix";
           gw = "git worktree";
           copy = "fish_clipboard_copy";
