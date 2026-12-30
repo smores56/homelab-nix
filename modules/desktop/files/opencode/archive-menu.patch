@@ -1,0 +1,65 @@
+diff --git a/apps/desktop/src/shell/navigation/row_actions.rs b/apps/desktop/src/shell/navigation/row_actions.rs
+index 67ed157..c4d4934 100644
+--- a/apps/desktop/src/shell/navigation/row_actions.rs
++++ b/apps/desktop/src/shell/navigation/row_actions.rs
+@@ -303,6 +303,11 @@ pub(super) fn open_session_menu(
+     menu = menu
+         .items(read)
+         .items((!id.is_empty()).then(|| Item::new("mute", if muted { t!("sidebar.recent.unmute") } else { t!("sidebar.recent.mute") })));
++    if archive_action == ArchiveAction::Archive {
++        menu = menu.item(Item::new("archive", t!("common.archive")));
++    } else if archive_action == ArchiveAction::Unarchive {
++        menu = menu.item(Item::new("unarchive", t!("sidebar.inbox.unarchive")));
++    }
+     if archive_action == ArchiveAction::ShowAgain {
+         menu = menu.item(Item::new("unhide", t!("sidebar.recent.unhide")));
+     }
+@@ -333,6 +338,12 @@ pub(super) fn open_session_menu(
+                 &sid,
+                 !muted,
+             ),
++            "archive" => {
++                let _ = crate::servers::runtime::with_server(s, &srv, |s| s.archive_session(&sid, tx));
++            }
++            "unarchive" => {
++                let _ = crate::servers::runtime::with_server(s, &srv, |s| s.unarchive_session(&sid));
++            }
+             "unhide" => super::hide::unhide(s, &srv, &sid),
+             hide if apply_hide(s, &srv, &sid, activity, hide, tx) => {}
+             section if section.starts_with("sec:") && crate::view::sidebar::sections::run_session_menu(s, &suid, section, tx) => {}
+diff --git a/features/session-menu/src/lib.rs b/features/session-menu/src/lib.rs
+index 181c993..cac46ae 100644
+--- a/features/session-menu/src/lib.rs
++++ b/features/session-menu/src/lib.rs
+@@ -385,6 +385,7 @@ fn lines_inner(host: &dyn SessionMenuHost, t: &Target, plugins: Option<Vec<Line>
+             .chain(plugins.unwrap_or_else(|| plugin_lines(host, &t.id)))
+             .chain([Line::Sep])
+             .chain(close)
++            .chain([item("archive", opencode_i18n::t!("common.archive"), known)])
+             .chain([Line::Sep, item("delete", asks(opencode_i18n::t!("common.delete")), known)])
+             .collect()
+         }
+@@ -398,6 +399,7 @@ fn lines_inner(host: &dyn SessionMenuHost, t: &Target, plugins: Option<Vec<Line>
+             .chain(host.pin_menu_extra(&t.server, &t.id))
+             .chain([export::submenu(!exporting(host, &t.server, &t.id))])
+             .chain(plugins.unwrap_or_else(|| plugin_lines(host, &t.id)))
++            .chain([item("archive", opencode_i18n::t!("common.archive"), true)])
+             .chain([Line::Sep, item("delete", asks(opencode_i18n::t!("common.delete")), true)])
+             .collect()
+         }
+@@ -417,6 +419,7 @@ fn lines_inner(host: &dyn SessionMenuHost, t: &Target, plugins: Option<Vec<Line>
+             .chain(copy_sub)
+             .chain([export::submenu(!exporting(host, &t.server, &t.id))])
+             .chain(plugins.unwrap_or_else(|| plugin_lines(host, &t.id)))
++            .chain([item("archive", opencode_i18n::t!("common.archive"), true)])
+             .chain([Line::Sep, item("delete", asks(opencode_i18n::t!("common.delete")), true)])
+             .collect()
+         }
+@@ -584,6 +587,7 @@ pub fn run(host: &mut dyn SessionMenuHost, t: &Target, id: &str, tx: &mut Tx) {
+                 host.close_tab(&g, tx);
+             }
+         }
++        "archive" => host.archive_session(&t.server, &t.id, tx),
+         "unarchive" => host.unarchive_session(&t.server, &t.id),
+         "duplicate" => host.duplicate_session(&t.server, &t.id, tx),
+         "read" | "unread" => {

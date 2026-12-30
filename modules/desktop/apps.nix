@@ -45,6 +45,9 @@
         nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
           pkgs.writableTmpDirAsHomeHook
         ];
+        # Restore menu entries for server-side Archive, which upstream replaced
+        # with client-local Hide in v2.6.4 (opencode#73157).
+        patches = (old.patches or [ ]) ++ [ ./files/opencode/archive-menu.patch ];
       });
     in
     {
