@@ -87,7 +87,7 @@
           l = "eza --icons --group-directories-first -lh";
           m = "mkdir -p";
           s = "sdlc list";
-          d = ''home-manager switch --flake "github:smores56/homelab-nix#"(uname -n)'';
+          d = ''home-manager switch --flake "git+file://${checkout}#"(uname -n)'';
           dc = "cd ~/Repos/github.com/smores56/homelab-nix";
           gw = "git worktree";
           copy = "fish_clipboard_copy";
