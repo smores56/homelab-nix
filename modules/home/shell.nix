@@ -40,7 +40,6 @@
         SOPS_AGE_KEY_CMD = "${home}/.local/bin/sops-age-key";
         SDLC_REPO = "smores56/ai-sdlc-state";
         AI_SDLC_STATE = "${home}/Repos/github.com/smores56/ai-sdlc-state";
-        HOMELAB_NIX = checkout;
       };
 
       # zsh reads .zshenv even in non-interactive agent shells; bash and zsh rc
@@ -184,6 +183,7 @@
         '';
 
         interactiveShellInit = ''
+          set -g HOMELAB_NIX "${checkout}"
           set -g async_prompt_functions _pure_prompt_git fish_right_prompt
           # pure probes /proc/1/cgroup for containers, which hidepid hides on smortress.
           set -g pure_enable_container_detection false
