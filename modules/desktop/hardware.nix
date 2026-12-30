@@ -7,6 +7,12 @@ let
     {
       imports = [ inputs.disko.nixosModules.disko ];
 
+      # The laptop's Intel CNVi radio is MLD-only and needs linux-firmware;
+      # normal NixOS hardware scans enable these two defaults. The display and
+      # audio firmware also ride the redistributable bundle.
+      hardware.enableRedistributableFirmware = true;
+      hardware.cpu.intel.updateMicrocode = true;
+
       # Phase 4 installs the laptop with this layout. Keep the interactive
       # passphrase keyslot and enroll the three YubiKeys beside it; FIDO2 is
       # tried first at boot, then the passphrase.
@@ -131,6 +137,14 @@ in
         {
           ok = c.boot.loader.systemd-boot.enable == true;
           msg = "systemd-boot";
+        }
+        {
+          ok = c.hardware.enableRedistributableFirmware;
+          msg = "redistributable firmware";
+        }
+        {
+          ok = c.hardware.cpu.intel.updateMicrocode;
+          msg = "Intel microcode updates";
         }
       ];
     in

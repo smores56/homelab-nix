@@ -100,4 +100,6 @@ any path built from this repo.
   layout, temporary copy, install, restore map and verification.
 - [Edge install and carry-over](docs/edge-install.md) — BIOS VPS layout, VM
   rehearsal, carry-over restore and cutover verification.
+- [Laptop install and restore](docs/laptop-install-restore.md) — disko layout,
+  carry-over backup, FIDO2 enrollment, Home Manager and app data migration.
 - [Contributor and agent rules](AGENTS.md) — scope, workflow and gate.

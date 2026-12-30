@@ -38,6 +38,14 @@
         ln -s ${onepasswordMcpWrapper} $out/bin/1password-mcp
         ln -s ${onepasswordMcpWrapper} $out/bin/onepassword-mcp
       '';
+      # Cargo/Rust tooling may write under $HOME/.cargo. Nix sets HOME to
+      # /homeless-shelter, which on unsandboxed builds creates a real directory
+      # that makes the next derivation fail Nix's purity check.
+      opencodeDesktop = pkgs.opencode-desktop.overrideAttrs (old: {
+        nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
+          pkgs.writableTmpDirAsHomeHook
+        ];
+      });
     in
     {
       # NixOS hosts do not enable unfree globally; allow only the personal
@@ -55,7 +63,14 @@
           "steam-unwrapped"
           "stremio-server"
           "stremio-service"
-        ];
+        ]
+        || builtins.any (license: license == lib.licenses.unfreeRedistributableFirmware)
+          (lib.toList (pkg.meta.license or [ ]));
+
+      # OpenCode Desktop downloads optional Chromium/Office engines at runtime;
+      # the package's nix-ld libraries let those FHS binaries start on NixOS.
+      programs.nix-ld.enable = true;
+      programs.nix-ld.libraries = opencodeDesktop.passthru.nixLdLibraries;
 
       programs._1password.enable = true;
       programs._1password-gui = {
@@ -96,6 +111,7 @@
         pkgs.krita
         pkgs.musescore
         pkgs.obsidian
+        opencodeDesktop
         pkgs.transmission_4-gtk
         pkgs.vlc
         onepasswordMcpAlias

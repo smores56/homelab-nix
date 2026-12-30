@@ -27,6 +27,7 @@ in
       nativeManifest = pkgs.writeText "com.1password.1password.json"
         homeCfg.home.file.".mozilla/native-messaging-hosts/com.1password.1password.json".text;
       zenPackages = builtins.filter (p: lib.getName p == "zen-beta") desktop.environment.systemPackages;
+  opencodeDesktop = lib.findFirst (p: lib.getName p == "opencode-desktop") null desktop.environment.systemPackages;
       desktopHelpers = {
         layout = homeCfg.home.file.".local/bin/umbriel-layout".source;
         move = homeCfg.home.file.".local/bin/umbriel-move".source;
@@ -47,9 +48,14 @@ in
         (require (desktop.services.greetd.enable && desktop.services.greetd.settings.initial_session.user == "smores" && desktop.services.greetd.settings.default_session.user == "smores") "greetd autologin is not configured for smores")
         (require (lib.hasInfix "start-umbriel" desktop.services.greetd.settings.initial_session.command) "greetd does not launch Umbriel")
         (require (desktop.boot.plymouth.enable && desktop.boot.plymouth.theme == "bgrt") "Plymouth bgrt splash is not configured")
+        (require (desktop.boot.loader.timeout == 0) "boot menu timeout is not zero")
+        (require (desktop.time.timeZone == "America/New_York") "laptop timezone is not America/New_York")
         (require (desktop.xdg.portal.enable && desktop.xdg.portal.config.common.default == "umbriel;gtk" && desktop.xdg.portal.config.common."org.freedesktop.impl.portal.FileChooser" == "luciole;gtk") "portal configuration does not match umbriel/gtk plus luciole FileChooser")
         (require (lib.any (p: lib.getName p == "luciole") desktop.xdg.portal.extraPortals) "luciole is not an extra portal")
         (require (desktop.programs._1password-gui.enable && desktop.programs._1password.enable) "1Password CLI/GUI are not enabled")
+        (require (opencodeDesktop != null
+          && desktop.programs.nix-ld.enable
+          && lib.all (p: lib.elem p desktop.programs.nix-ld.libraries) opencodeDesktop.passthru.nixLdLibraries) "nix-ld is not configured for OpenCode Desktop runtime engines")
         (require (desktop.programs._1password-gui.polkitPolicyOwners == [ "smores" ]) "1Password polkit policy owners are wrong")
         (require (desktop.programs._1password-gui.customAllowedBrowsers == [ "zen" "zen-bin" "zen-beta" ]) "1Password custom browser allowlist is wrong")
         (require (desktop.users.groups.onepassword.gid == 1500 && desktop.users.groups.onepassword-mcp.gid == 1501) "1Password helper group GIDs are wrong")
@@ -98,6 +104,7 @@ in
           "luciole"
           "musescore"
           "obsidian"
+          "opencode-desktop"
           "transmission"
           "vlc"
         ]) "a desktop system package is missing")

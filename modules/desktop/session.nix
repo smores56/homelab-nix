@@ -52,6 +52,10 @@
       boot.plymouth.enable = true;
       boot.plymouth.theme = "bgrt";
       boot.kernelParams = [ "quiet" ];
+      # The old laptop hid its boot menu with a zero timeout; recovery uses a
+      # live medium or nixos-rebuild --rollback from a working boot.
+      boot.loader.timeout = 0;
+      time.timeZone = "America/New_York";
       # Keep the last Plymouth frame on screen while greetd starts so the
       # console does not flash between the splash and Umbriel's first frame.
       systemd.services.plymouth-quit.serviceConfig.ExecStart = [
