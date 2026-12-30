@@ -63,7 +63,7 @@ recovery-kit material stay outside this public repository.
    | `/etc/ssh/ssh_host_ed25519_key` + `.pub`, `ssh_host_ecdsa_key` + `.pub`, `ssh_host_rsa_key` + `.pub` | `/etc/ssh/` | Private keys `0600 root:root`, public keys `0644 root:root`. Keeps host fingerprints; Warpgate's known-host entry stays valid. |
    | `/var/lib/caddy/.local/share/caddy/` | `/var/lib/caddy/.local/share/caddy/` | Preserve ACME account and all certificate directories; restore ownership/modes to numeric caddy uid:gid `239:239` (evaluated `users.users.caddy.uid` / `users.groups.caddy.gid`; the installer has no target passwd entry to resolve the name). The parent path `/var/lib/caddy`, `.local` and `.local/share` must also be owned/traversable by uid 239 (for example `chown -R 239:239 /mnt/var/lib/caddy`), otherwise Caddy cannot reach its restored state. |
    | `/var/lib/tailscale/` (especially `tailscaled.state`) | `/var/lib/tailscale/` | Root-owned `0700` directory; keeps node name and `tag:vps`, avoiding a fresh node approval. |
-   | `/var/lib/homelab/age/keys.txt` | `/var/lib/homelab/age/keys.txt` | Shared machine age identity; `0400 root:root`, parent `/var/lib/homelab` `0711` and `age` `0700`. This is the fleet key; it can decrypt the server and edge SOPS files too, so treat the edge as a secrets-bearing host until per-host identities replace it. |
+   | `/var/lib/homelab/age/keys.txt` | `/var/lib/homelab/age/keys.txt` | Smoresnet machine age identity; `0400 root:root`, parent `/var/lib/homelab` `0711` and `age` `0700`. It decrypts only the edge's own secrets, not the server files. |
 
    Verify the copy with a sorted manifest of paths/types/modes/owners and
    SHA-256 checksums; do not print key contents. Confirm the edge key
@@ -73,7 +73,7 @@ recovery-kit material stay outside this public repository.
    against the live files so a late state change is not lost.
 
 3. **SOPS recipient and main branch:** `secrets/smoresnet.yaml` must include
-   the reused shared machine age recipient in its SOPS metadata. With an
+   the smoresnet machine age recipient in its SOPS metadata. With an
    admin/YubiKey, run `sops updatekeys secrets/smoresnet.yaml`, commit the
    re-encrypted ciphertext, and land it on `main` **before** installing or
    booting the new edge. comin follows `main`; installing a branch state

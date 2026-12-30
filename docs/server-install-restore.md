@@ -48,16 +48,17 @@ endpoints, recovery-kit contents) stay outside this public repository.
 - Build and pass the gate (`nix build .#all-checks`), and rehearse the
   all-btrfs image in a local VM (install, unlock, subvolume mounts, one
   backup's snapshot create/cleanup, restore).
-- The SOPS creation rules include the reused machine age recipient for
+- The SOPS creation rules include the smortress machine age recipient for
   `secrets/smortress.yaml` and `secrets/cache.yaml`. With an admin/YubiKey,
   run `sops updatekeys secrets/smortress.yaml` and
   `sops updatekeys secrets/cache.yaml`, then **commit and push the re-encrypted
   ciphertext** to `main` before installing or booting (ciphertext is safe to
-  publish). Confirm both files now list the machine recipient from `.sops.yaml`
-  (for example count it with `grep -c` without printing decrypted values);
-  without this, sops-nix cannot decrypt on first boot. Copy the host's private
-  age identity (`/var/lib/homelab/age/keys.txt`) into the temporary copy and
-  the recovery kit; never put it in the repo or Nix store.
+  publish). Confirm both files now list the smortress machine recipient from
+  `.sops.yaml` (for example count it with `grep -c` without printing decrypted
+  values); without this, sops-nix cannot decrypt on first boot. Keep the host's
+  private age identity (the smortress machine key from the 1Password SOPS
+  entry) in the temporary copy and the recovery kit; never put it in the repo
+  or Nix store.
 - Verify the existing Restic password and R2 credentials in the new SOPS file
   match the live repositories, and that `warpgate-encryption-keys` matches the
   Warpgate database being restored. Take a fresh Immich logical dump with the
@@ -100,7 +101,7 @@ copy's manifests and checksums pass.
    | `state/` | live `/var/lib/state/` base (including Warpgate and Immich Postgres/dump) |
    | `cache/immich/media/` | live `/var/lib/cache/immich/media/` |
    | `cache/agent/model/` | live `/var/lib/cache/agent/model/` |
-   | `old-root/age-keys.txt` | `/var/lib/homelab/age/keys.txt` |
+   | smortress machine key (1Password SOPS entry) | `/var/lib/homelab/age/keys.txt` |
    | `old-root/ssh_host/` | `/etc/ssh/ssh_host_*` |
    | `old-root/tailscale/` | `/var/lib/tailscale/` |
    | `old-root/home/` | `/var/home/smores/` excluding `.cache` and `.local/share/containers` |
@@ -158,7 +159,7 @@ r-x and masks out the named-user write entries.
 
 1. **Identity and home** — before first boot so sops-nix, SSH, and Tailscale
    see the old host identity immediately:
-   - Install `$SRC/old-root/age-keys.txt` at `/var/lib/homelab/age/keys.txt`
+   - Install the smortress machine key at `/var/lib/homelab/age/keys.txt`
      (`0400 root:root`; create `/var/lib/homelab` 0711 and `age` 0700).
    - Restore `$SRC/old-root/ssh_host/*` into `/etc/ssh/` (private keys
      `0600 root:root`, public keys `0644`).
@@ -278,7 +279,7 @@ ACL-bearing raw groups because POSIX ACLs are part of the access contract.
    (never run `clevis luks pass` alone; it prints the slot passphrase), then
    prove a cold boot with Tang reachable and with the offline passphrase
    fallback. Record the new offline passphrase (and the recovery kit's copy of
-   the machine age key) in the recovery kit; there is no data-LUKS passphrase
+   the smortress machine key) in the recovery kit; there is no data-LUKS passphrase
    under all-btrfs.
 4. Check services in this order, stopping to fix any failure before moving on:
    files/Syncthing (peers paused until verified); photos/Immich (originals,

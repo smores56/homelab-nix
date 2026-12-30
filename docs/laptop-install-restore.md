@@ -52,20 +52,19 @@ secrets) stays outside this public repository.
 - `nix build .#all-checks` is green and `main` has the laptop configuration and
   runbook. `main-protection` is enabled and requires CI `check` before merge,
   because comin on the laptop follows `main`.
-- The shared machine age recipient is in the `smorespro` creation rule in
-  `.sops.yaml`; `secrets/smorespro.yaml` has five recipient stanzas. Confirm
-  without printing values:
+- The smorespro machine age recipient is in the `smorespro` creation rule in
+  `.sops.yaml`; `secrets/smorespro.yaml` has three recipient stanzas (admin,
+  smorespro machine and YubiKey). Confirm without printing values:
 
   ```sh
   grep -c 'recipient: age1' secrets/smorespro.yaml
   ```
 
-- Confirm the old root-only machine age identity `/var/lib/homelab/age/keys.txt`
-  is already in the existing backup/recovery kit (if not, copy it from the old
-  laptop root into that backup before wiping). Restore it to the new root at
-  `/var/lib/homelab/age/keys.txt`, mode `0400 root:root`, before first boot. A
-  new identity will not decrypt `secrets/smorespro.yaml`, and sops-nix needs
-  this key before the `smores` account can receive
+- Confirm the smorespro machine age identity from the 1Password SOPS entry is
+  available (and copied into offline recovery media). Restore it to the new
+  root at `/var/lib/homelab/age/keys.txt`, mode `0400 root:root`, before first
+  boot. A different identity will not decrypt `secrets/smorespro.yaml`, and
+  sops-nix needs this key before the `smores` account can receive
   `/run/secrets-for-users/smores-password-hash` and comin can page.
 - Confirm the three YubiKeys are available and remember their PINs. Check that
   `smortress` is still reachable and administrable from another machine/phone

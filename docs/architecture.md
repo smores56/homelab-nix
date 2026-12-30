@@ -129,12 +129,10 @@ network changes, deploy-rs reverts automatically if it loses contact.
 
 Secrets are SOPS-encrypted files under `secrets/`, using the layout from
 sops-nix's own documentation, with one encrypted file per service or
-machine. `.sops.yaml` defines who can read which paths; each machine's key is
-added when it moves. During the migration `smortress` and `smoresnet` reuse
-the old shared machine age identity, so either can decrypt the server, edge
-and cache files; split the edge to its own identity after cutover. Decryption
-happens on the host via sops-nix, and guests receive secrets as systemd
-credentials.
+machine. `.sops.yaml` defines who can read which paths; each host uses its
+own machine age identity, so a host decrypts only its own secrets (and the
+cache files it serves). Decryption happens on the host via sops-nix, and
+guests receive secrets as systemd credentials.
 
 No secret may ever be committed in plaintext, printed, or placed in the Nix
 store, because the repository and the store are public and the cache can

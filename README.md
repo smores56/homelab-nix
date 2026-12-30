@@ -85,10 +85,10 @@ comin keeps generations in its own system profile, so rollback uses
 Secrets are SOPS-encrypted files under `secrets/`, one file per service or
 machine, with access rules in `.sops.yaml`; never commit plaintext secrets
 or local decryption keys. Each host decrypts its host secrets at activation
-time and passes them to guests as systemd credentials. During the migration,
-`smortress` and `smoresnet` reuse the old shared machine age identity, so
-either can decrypt `smortress.yaml`, `smoresnet.yaml` and `cache.yaml`; split
-them to per-host identities after cutover. Secrets never go in the Nix store:
+time and passes them to guests as systemd credentials. Each host
+(`smortress`, `smoresnet`, `smorespro`) has its own machine age identity;
+secrets are encrypted to that host's machine recipient plus the shared admin
+and YubiKey recipients. Secrets never go in the Nix store:
 treat the repository and the Nix store as public, because the cache can serve
 any path built from this repo.
 
