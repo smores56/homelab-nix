@@ -44,18 +44,10 @@ let
         })
     ];
   };
-  homes = {
-    smorespro = mkHome "smorespro" [ config.flake.modules.homeManager.desktopLinux ];
-    smortress = mkHome "smortress" [ ];
-  };
 in
 {
-  flake.homeConfigurations = homes // {
-    # Home Manager's default flake lookup probes user@host, then percent-encodes
-    # @ in the attr path; iets looks up the encoded name literally.
-    "smores@smorespro" = homes.smorespro;
-    "smores@smortress" = homes.smortress;
-    "smores%40smorespro" = homes.smorespro;
-    "smores%40smortress" = homes.smortress;
+  flake.homeConfigurations = {
+    smorespro = mkHome "smorespro" [ config.flake.modules.homeManager.desktopLinux ];
+    smortress = mkHome "smortress" [ ];
   };
 }

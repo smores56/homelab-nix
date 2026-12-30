@@ -3,13 +3,14 @@
   flake.modules.homeManager.base =
     { config, lib, pkgs, ... }:
     let
+      realHomeManager = config.programs.home-manager.package;
       # Home Manager's default flake lookup probes with `nix eval --apply`, which
       # iets does not implement; pass the host attribute explicitly instead.
-      homeManager = pkgs.writeShellApplication {
+      homeManagerWrapper = pkgs.writeShellApplication {
         name = "home-manager";
         runtimeInputs = [ pkgs.coreutils ];
         text = ''
-          real="${lib.getExe config.programs.home-manager.package}"
+          real="${lib.getExe realHomeManager}"
           configFlake="''${XDG_CONFIG_HOME:-$HOME/.config}/home-manager/flake.nix"
 
           explicit=0
@@ -29,6 +30,12 @@
           exec "$real" "$@"
         '';
       };
+      # Keep upstream completions and locale while replacing only the CLI.
+      homeManager = pkgs.runCommand "home-manager" { } ''
+        mkdir -p $out/bin
+        ln -s ${homeManagerWrapper}/bin/home-manager $out/bin/home-manager
+        ln -s ${realHomeManager}/share $out/share
+      '';
     in
     {
       home.username = "smores";
@@ -37,11 +44,7 @@
       # A live-edited program file must not stop the whole activation.
       home.backupFileExtension = "hm-bak";
       home.overwriteBackup = true;
-      programs.home-manager.enable = true;
-      home.file.".local/bin/home-manager" = {
-        source = "${homeManager}/bin/home-manager";
-        executable = true;
-      };
+      home.packages = [ homeManager ];
       # The user's own bash/zsh rc files stay theirs; only fish is managed.
       home.shell.enableBashIntegration = false;
       home.shell.enableZshIntegration = false;
