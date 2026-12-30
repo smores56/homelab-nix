@@ -183,6 +183,7 @@ in
 {
   guests.calibre = {
     inherit address port domain;
+    mem = 1024;
     module = guestModule;
     credentials.admin-password = {
       credential = "CALIBRE_ADMIN_PASSWORD";
@@ -253,6 +254,10 @@ in
         {
           ok = guestCfg.users.groups.calibre.gid == 1000;
           msg = "calibre group gid";
+        }
+        {
+          ok = guestCfg.microvm.mem == 1024;
+          msg = "guest memory";
         }
         {
           ok = shares == expectedShares;
@@ -392,6 +397,10 @@ in
         {
           ok = builtins.elem "d /var/lib/state/calibre 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules;
           msg = "host storage tmpfiles rule";
+        }
+        {
+          ok = builtins.elem "install-microvm-calibre.service" hostCfg.systemd.services."microvm@calibre".wants;
+          msg = "host calibre runner install ordering";
         }
         {
           ok =

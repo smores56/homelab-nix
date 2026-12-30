@@ -101,6 +101,10 @@
             '';
           };
 
+          # Pull the runner installer into every calibre VM start so a rebuild
+          # launches the new runner rather than the previous current symlink.
+          systemd.services."microvm@calibre".wants = [ "install-microvm-calibre.service" ];
+
           # The Warpgate guest reads the coding key from its shared state dir;
           # publish only the public half from the host before its VM starts.
           systemd.services.warpgate-agent-key-publish = {
