@@ -2,10 +2,11 @@
 
 `homelab-nix` describes one Linux homelab in a single Nix flake. NixOS runs
 the server, laptop and edge; standalone Home Manager manages the `smores`
-home on the server and laptop; services and agents run in microVMs; comin
-applies updates from `main`; SOPS and sops-nix handle secrets. This document
-records the decided design. Phases 1 and 2 are implemented; Phase 3 proves
-the risky hardware and VM cases before any real machine moves.
+home on the server, laptop and edge; services and agents run in microVMs;
+comin applies updates from `main`; SOPS and sops-nix handle secrets. This document
+records the decided design. Phases 1 and 2 are implemented, and `smortress`,
+`smorespro` and `smoresnet` run NixOS from this flake; the edge cutover
+completed 2026-12-30.
 
 ## Scope
 
@@ -49,8 +50,12 @@ place instead of being spread across per-machine module lists.
 | --- | --- | --- |
 | `smortress` | Server | Storage, backups, build cache, microVM host for services and agents |
 | `smorespro` | Laptop | NixOS plus standalone Home Manager; desktop and GUI apps |
-| `smoresnet` | Edge | Public reverse proxy (Caddy) and cache front; BIOS VPS |
+| `smoresnet` | Edge | Public reverse proxy (Caddy) and cache front; standalone Home Manager; BIOS VPS |
 | `comin-test` | Throwaway VM | Local QEMU/KVM guest on `smorespro` for Phase 1 update tests |
+
+Standard SSH over the tailnet allows `smores` and `root` on all three hosts,
+key-only, with `smores` as the default login; root shares the smores password
+hash for local console login. Warpgate SSH remains root-only on all hosts.
 
 Services run one per microVM via [microvm.nix](https://github.com/microvm-nix/microvm.nix)
 on QEMU, not in containers. Guest groups:
@@ -81,11 +86,12 @@ working on one guest stays fast.
 ## Home Manager
 
 Home Manager runs standalone on Linux machines, not as a NixOS module, so a
-dotfile change does not re-evaluate the whole host. A machine selects the
-features it needs (`shell`, `git`, `editor`, `desktop`) instead of relying
-on profiles or environment detection, and uses Home Manager's own modules
-where they exist. User services use `systemd.user.*`; Home Manager's
-`services.home-manager.autoUpgrade` follows `main`.
+dotfile change does not re-evaluate the whole host. Each host gets the shared
+headless profile (`base`, `shell`, `git`, `editor`, `terminal`, `theme`,
+`tools`, `agents`); the laptop adds `desktopLinux`. It uses Home Manager's own
+modules where they exist. User services use `systemd.user.*`; Home Manager's
+`services.home-manager.autoUpgrade` follows `main` every 15 minutes, and
+smortress builds the smorespro/smoresnet activation packages for its cache.
 
 For files edited often, `mkOutOfStoreSymlink` links into the checkout so
 edits apply without evaluation. Themes are all built at once and switching
@@ -105,7 +111,8 @@ The flow is pull request CI, merge to `main`, then comin on every machine:
    service.
 3. **comin:** each NixOS host runs comin following `main`, builds locally
    and switches. Guests restart only if their own system changed.
-4. **Cache fill:** the server lists the other machines' builds in
+4. **Cache fill:** the server lists the other machines' NixOS toplevels and
+   the smorespro/smoresnet Home Manager activation packages in
    `system.extraDependencies`, so it builds them too and its cache can serve
    them. A machine that updates first simply builds what is missing.
 
@@ -129,10 +136,14 @@ network changes, deploy-rs reverts automatically if it loses contact.
 
 Secrets are SOPS-encrypted files under `secrets/`, using the layout from
 sops-nix's own documentation, with one encrypted file per service or
-machine. `.sops.yaml` defines who can read which paths; each host uses its
-own machine age identity, so a host decrypts only its own secrets (and the
-cache files it serves). Decryption happens on the host via sops-nix, and
-guests receive secrets as systemd credentials.
+machine plus `secrets/common.yaml` for values every host needs. `.sops.yaml`
+defines who can read which paths; each host uses its own machine age
+identity, so a host decrypts only its own secrets, the cache files it serves,
+and the common file. The common file is deliberately limited to the shared
+`smores-password-hash`, which both `smores` and `root` read; any host machine
+key can decrypt the whole common file, so host-specific secrets must stay in
+host files. Decryption happens on the host via sops-nix, and guests receive
+secrets as systemd credentials.
 
 No secret may ever be committed in plaintext, printed, or placed in the Nix
 store, because the repository and the store are public and the cache can
@@ -154,8 +165,8 @@ bandwidth. DNS stays in OpenTofu outside this flake.
 
 ## Status
 
-Phase 1 built the repository skeleton and CI; no physical machine is
-switched yet. It includes:
+Phase 1 built the repository skeleton and CI; the fleet has since moved to
+NixOS from this flake (`smoresnet` cut over 2026-12-30). It includes:
 
 - flake-parts + import-tree layout, base NixOS module, guest template with
   per-guest nixpkgs pins, and host definitions for `smortress`, `smorespro`
@@ -183,10 +194,9 @@ and backups, the edge proxy and recovery reader, the access stack, the
 collectors, desktop configuration and GUI apps on the laptop, per-host SOPS
 files, host secret declarations, and the Harmonia store cache.
 
-**Phase 3 (next):** prove the all-btrfs server image, restored backups and
-Tailscale services in VMs, rehearse the edge install, and verify comin's
-reboot reporting; then move the laptop, server and edge to NixOS in that
-order. Server Tang+TPM unlock and GPU passthrough are proven on the real 980
-during the Phase 5 cutover. Server storage is one btrfs filesystem inside one
-LUKS container, with transient per-backup snapshots; there are no hourly
-snapshots. Gatus probes and deploy-rs for risky edge changes come later.
+**Phase 3 (current hardware/VM validation):** the server, laptop and edge
+run NixOS from this flake (`smoresnet` cut over 2026-12-30); remaining
+hardware validation and acceptance steps live in the install/restore
+runbooks. Server storage is one btrfs filesystem inside one LUKS container,
+with transient per-backup snapshots; there are no hourly snapshots. Gatus
+probes and deploy-rs for risky edge changes come later.

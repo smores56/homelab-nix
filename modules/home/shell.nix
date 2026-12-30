@@ -100,7 +100,7 @@
           w = ''printf "%s\n" root (path basename .worktrees/* 2>/dev/null) | fzf | read -l w; and c (test "$w" = root; and echo .; or echo .worktrees/$w)'';
           r = ''for d in ~/Repos/*/*/*/; set d (path normalize $d); printf "%s\t%s\n" (path basename $d) $d; end | fzf --with-nth 1 | read f; and c (string split -f2 \t $f)'';
           sm = "ssh smortress -t fish";
-          sn = "ssh root@smoresnet -t fish";
+          sn = "ssh smoresnet -t fish";
           a = "opencode";
           al = "opencode-local";
           as = "opencode-assistant";

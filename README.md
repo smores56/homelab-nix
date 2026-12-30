@@ -1,14 +1,12 @@
 # homelab-nix
 
 One Nix flake for a Linux homelab: NixOS hosts, standalone Home Manager on
-the server and laptop, services and agents isolated in microVMs,
+the server, laptop and edge, services and agents isolated in microVMs,
 comin-driven updates from `main`, and SOPS-encrypted secrets.
 
-This repository is under active migration and replaces an older homelab
-setup. No physical machine runs it yet: Phase 1 built the flake skeleton,
-CI, and a throwaway comin test VM, and Phase 2 rebuilt the services,
-agents, access, backups, edge, Home Manager and laptop desktop features.
-Phase 3 proves the risky hardware and VM cases next.
+This repository replaced an older homelab setup. `smortress`, `smorespro`
+and `smoresnet` run NixOS from this flake with comin following `main`; the
+edge cutover completed 2026-12-30.
 
 ## Machines
 
@@ -16,7 +14,7 @@ Phase 3 proves the risky hardware and VM cases next.
 | --- | --- | --- |
 | `smortress` | Server: storage, backups, build cache, microVM services and agents | NixOS (`x86_64-linux`) |
 | `smorespro` | Laptop: desktop, GUI apps, standalone Home Manager | NixOS (`x86_64-linux`) |
-| `smoresnet` | Edge: public reverse proxy and cache front | NixOS (`x86_64-linux`) |
+| `smoresnet` | Edge: public reverse proxy and cache front; standalone Home Manager | NixOS (`x86_64-linux`) |
 
 Services run as one microVM per component (microvm.nix on QEMU), not
 containers: per-service guests such as Immich, Navidrome, Syncthing,
@@ -37,7 +35,7 @@ modules/                 feature-organized flake-parts modules
   system/                base, storage, backups, deploy, tailscale-serve
   home/                  standalone Home Manager features
 packages/                only software nixpkgs lacks
-secrets/, .sops.yaml     SOPS-encrypted secrets, one file per service or machine
+secrets/, .sops.yaml     SOPS-encrypted secrets; common.yaml for all-host values
 docs/                    architecture notes
 .github/                 CI and Dependabot
 ```
@@ -70,7 +68,7 @@ checks on pull requests; merging to `main` lets comin update each machine.
 ## Phase 1 comin VM
 
 Phase 1 included `comin-test`, a throwaway local QEMU/KVM VM on `smorespro`.
-It proved the update path before any real machine moves: a merge to `main`
+It proved the update path before the live hosts moved: a merge to `main`
 reached the VM through comin and deployed a marker file, a broken change was
 blocked by CI, a change that built but failed during switch paged
 `/page/fail`, and rollback restored the previous generation with
@@ -83,14 +81,20 @@ comin keeps generations in its own system profile, so rollback uses
 ## Secrets
 
 Secrets are SOPS-encrypted files under `secrets/`, one file per service or
-machine, with access rules in `.sops.yaml`; never commit plaintext secrets
-or local decryption keys. Each host decrypts its host secrets at activation
-time and passes them to guests as systemd credentials. Each host
-(`smortress`, `smoresnet`, `smorespro`) has its own machine age identity;
-secrets are encrypted to that host's machine recipient plus the shared admin
-and YubiKey recipients. Secrets never go in the Nix store:
-treat the repository and the Nix store as public, because the cache can serve
-any path built from this repo.
+machine, plus `secrets/common.yaml` for values every host may decrypt (the
+shared `smores`/`root` password hash). Access rules live in `.sops.yaml`;
+never commit plaintext secrets or local decryption keys. Each host decrypts
+its host secrets and the common file at activation time and passes guest
+secrets as systemd credentials. Each host (`smortress`, `smoresnet`,
+`smorespro`) has its own machine age identity; host files are encrypted to
+that host's machine recipient plus the shared admin and YubiKey recipients,
+and the common file is encrypted to all three machine recipients plus admin
+and YubiKey. Secrets never go in the Nix store: treat the repository and the
+Nix store as public, because the cache can serve any path built from this
+repo.
+
+Standard SSH over the tailnet allows `smores` and `root` on all hosts, with
+`smores` as the default login; Warpgate SSH remains root-only.
 
 ## Documentation
 

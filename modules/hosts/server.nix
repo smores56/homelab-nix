@@ -132,11 +132,13 @@
             ];
           };
 
-          # Build the other machines on the server so Harmonia can serve
-          # their closures as well as its own.
+          # Build the other machines and their Home Manager closures on the
+          # server so Harmonia can serve them as well as its own.
           system.extraDependencies = [
             inputs.self.nixosConfigurations.smorespro.config.system.build.toplevel
             inputs.self.nixosConfigurations.smoresnet.config.system.build.toplevel
+            inputs.self.homeConfigurations.smorespro.activationPackage
+            inputs.self.homeConfigurations.smoresnet.activationPackage
           ];
 
           sops.secrets = {
@@ -144,11 +146,6 @@
               sopsFile = ../../secrets/cache.yaml;
               format = "yaml";
               restartUnits = [ "harmonia.service" ];
-            };
-            smores-password-hash = {
-              sopsFile = smortressSecrets;
-              format = "yaml";
-              neededForUsers = true;
             };
             host-jobs-github-token = {
               sopsFile = smortressSecrets;
@@ -246,9 +243,6 @@
             # restored raw/home files and ACLs depend on this.
             users.smores.uid = 1001;
             users.smores.gid = 1001;
-            users.smores.authorizedKeys = [
-              "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBCJSfpDlTHnr5KOVXdZSDb5zT+Ak8zVDw0AVBJFZ6DHxHvFJ+6R2sUquzxuZITISySF1qEVZ60g7D5zrK7nzIC4dFO3LsjwXzK78uoE0D0gIH2EMi9mcoITWoIpMpVKZ4w== smores@smortress"
-            ];
             users.root.authorizedKeys = [
               "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvQsrwP/Tgd4Ih6NPFm+qvfxFirio2KkX/8g1au0RlI"
             ];

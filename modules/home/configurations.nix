@@ -49,5 +49,6 @@ in
   flake.homeConfigurations = {
     smorespro = mkHome "smorespro" [ config.flake.modules.homeManager.desktopLinux ];
     smortress = mkHome "smortress" [ ];
+    smoresnet = mkHome "smoresnet" [ ];
   };
 }

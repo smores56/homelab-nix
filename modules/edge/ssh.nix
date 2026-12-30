@@ -7,15 +7,6 @@
     in
     {
       options.homelab.edge.ssh = {
-        rootOnly = lib.mkOption {
-          type = lib.types.bool;
-          default = true;
-          description = ''
-            Allow root only over SSH. The edge has no interactive user account;
-            by default the public NIC never opens port 22 (only the temporary
-            migration break-glass option can open it).
-          '';
-        };
         authorizedKeys = lib.mkOption {
           type = lib.types.listOf lib.types.singleLineStr;
           default = [ ];
@@ -70,9 +61,6 @@
             };
           };
         }
-        (lib.mkIf cfg.rootOnly {
-          services.openssh.settings.AllowUsers = lib.mkForce [ "root" ];
-        })
         (lib.mkIf (cfg.authorizedKeys != [ ]) {
           users.users.root.openssh.authorizedKeys.keys = lib.mkForce cfg.authorizedKeys;
         })

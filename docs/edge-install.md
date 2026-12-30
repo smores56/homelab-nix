@@ -26,11 +26,24 @@ recovery-kit material stay outside this public repository.
   removed; public TCP exposure is only 443. A future reinstall that needs
   public SSH before Tailscale is restored must add and later remove its own
   temporary firewall rule.
-- **SSH:** root only, key only (`PermitRootLogin = "prohibit-password"`),
-  authorized keys in `authorized_keys.d` (`modules/edge/ssh.nix`,
-  `modules/hosts/edge.nix`). The public NIC does not accept SSH; only
-  `tailscale0` does. The old ECDSA, Ed25519 and RSA host key paths are
-  configured so restored old keys stay effective.
+- **SSH:** standard SSH over the tailnet allows `smores` and `root`, key only
+  (`PermitRootLogin = "prohibit-password"`, `PasswordAuthentication = false`),
+  with `smores` as the default login and `root` still key-authorized for
+  break-glass (`modules/edge/ssh.nix`, `modules/hosts/edge.nix`). Authorized
+  keys live in `authorized_keys.d`. Warpgate's `smoresnet` target remains
+  root-only. The public NIC does not accept SSH; only `tailscale0` does. The
+  old ECDSA, Ed25519 and RSA host key paths are configured so restored old
+  keys stay effective.
+- **Users and Home Manager:** `smores` is a normal `wheel` user (uid/gid 1000,
+  `/var/home/smores`, zsh) with the laptop's `id_smortress` ECDSA login key.
+  `root` and `smores` share `smores-password-hash` from
+  `secrets/common.yaml` for local console login; SSH remains key-only.
+  `smores` has `linger = true` and standalone Home Manager's full shared
+  profile (`homeConfigurations.smoresnet`), with the 15-minute autoUpgrade
+  timer enabled. Bootstrap it once as `smores` after first boot with the
+  clone/pinned-activation commands in "First boot and verification" below.
+  Smortress builds and caches the `smorespro` and `smoresnet` Home Manager
+  activation packages via `system.extraDependencies`.
 - **Caddy:** admin off, reload disabled, P-384 leaves with TLS 1.2/1.3,
   virtual hosts for the apex and edge-owned names, `photos`, `calibre`,
   `wallpapers`, `cache`, and the forward-auth `recovery` reader
@@ -63,22 +76,24 @@ recovery-kit material stay outside this public repository.
    | `/etc/ssh/ssh_host_ed25519_key` + `.pub`, `ssh_host_ecdsa_key` + `.pub`, `ssh_host_rsa_key` + `.pub` | `/etc/ssh/` | Private keys `0600 root:root`, public keys `0644 root:root`. Keeps host fingerprints; Warpgate's known-host entry stays valid. |
    | `/var/lib/caddy/.local/share/caddy/` | `/var/lib/caddy/.local/share/caddy/` | Preserve ACME account and all certificate directories; restore ownership/modes to numeric caddy uid:gid `239:239` (evaluated `users.users.caddy.uid` / `users.groups.caddy.gid`; the installer has no target passwd entry to resolve the name). The parent path `/var/lib/caddy`, `.local` and `.local/share` must also be owned/traversable by uid 239 (for example `chown -R 239:239 /mnt/var/lib/caddy`), otherwise Caddy cannot reach its restored state. |
    | `/var/lib/tailscale/` (especially `tailscaled.state`) | `/var/lib/tailscale/` | Root-owned `0700` directory; keeps node name and `tag:vps`, avoiding a fresh node approval. |
-   | `/var/lib/homelab/age/keys.txt` | `/var/lib/homelab/age/keys.txt` | Smoresnet machine age identity; `0400 root:root`, parent `/var/lib/homelab` `0711` and `age` `0700`. It decrypts only the edge's own secrets, not the server files. |
+   | `/var/lib/homelab/age/keys.txt` | `/var/lib/homelab/age/keys.txt` | Smoresnet machine age identity; `0400 root:root`, parent `/var/lib/homelab` `0711` and `age` `0700`. It decrypts the edge's own secrets and the shared `secrets/common.yaml`, not the server files. |
 
    Verify the copy with a sorted manifest of paths/types/modes/owners and
    SHA-256 checksums; do not print key contents. Confirm the edge key
-   decrypts `secrets/smoresnet.yaml` locally before relying on it at first
-   boot. Quiesce Caddy/state writers where possible (keep `tailscaled` up for
-   SSH), take the archive immediately before the wipe, and re-verify it
-   against the live files so a late state change is not lost.
+   decrypts `secrets/smoresnet.yaml` and `secrets/common.yaml` locally before
+   relying on it at first boot. Quiesce Caddy/state writers where possible
+   (keep `tailscaled` up for SSH), take the archive immediately before the
+   wipe, and re-verify it against the live files so a late state change is
+   not lost.
 
-3. **SOPS recipient and main branch:** `secrets/smoresnet.yaml` must include
-   the smoresnet machine age recipient in its SOPS metadata. With an
-   admin/YubiKey, run `sops updatekeys secrets/smoresnet.yaml`, commit the
-   re-encrypted ciphertext, and land it on `main` **before** installing or
-   booting the new edge. comin follows `main`; installing a branch state
-   before the branch lands would let comin redeploy the old ciphertext and
-   break sops-nix decryption.
+3. **SOPS recipients and main branch:** `secrets/smoresnet.yaml` must include
+   the smoresnet machine age recipient in its SOPS metadata, and
+   `secrets/common.yaml` must include all three machine recipients plus admin
+   and YubiKey. With an admin/YubiKey, run `sops updatekeys` on any file whose
+   recipients changed, commit the re-encrypted ciphertext, and land it on
+   `main` **before** installing or booting the new edge. comin follows `main`;
+   installing a branch state before the branch lands would let comin redeploy
+   the old ciphertext and break sops-nix decryption.
 4. **DNS and tailnet Services:** all expected public names (apex, `www`,
    `resume`, `keyboards`, `bootstrap`, `mta-sts`, `recovery`, `photos`,
    `calibre`, `wallpapers`, `cache`) must resolve to the unchanged edge
@@ -214,9 +229,9 @@ the emergency recovery path.
    cutting over"), including checksums and permissions. Ensure the temporary
    public SSH rule is restricted to the operator's current source address.
 2. Ensure the edge commit (including the re-encrypted
-   `secrets/smoresnet.yaml` and the gate-green configuration) is on `main` and
-   that CI's required check passed. comin follows `main` as soon as the new
-   system boots.
+   `secrets/smoresnet.yaml`, `secrets/common.yaml`, and the gate-green
+   configuration) is on `main` and that CI's required check passed. comin
+   follows `main` as soon as the new system boots.
 3. **Kexec into the RAM installer.** `nixos-anywhere` 1.14.0 has no
    `--post-kexec-ssh-host`, so run the `kexec` phase separately against the
    public address. Run from `smorespro` with the rootless Nix wrapper and
@@ -312,7 +327,8 @@ the emergency recovery path.
 
    The helper unpacks the archive preserving modes/ownership and normalizes:
    - `/mnt/var/lib/homelab/age/keys.txt` (`0400 root:root`; parents `0711` /
-     `0700`), so sops-nix decrypts `secrets/smoresnet.yaml` on first boot.
+     `0700`), so sops-nix decrypts `secrets/smoresnet.yaml` and
+     `secrets/common.yaml` on first boot.
    - `/mnt/etc/ssh/ssh_host_*` (`0600` private, `0644` public, root-owned), so
      the old host keys and Warpgate's known-host entry survive.
    - `/mnt/var/lib/tailscale/` (root-owned `0700` dir, `0600` files), so
@@ -336,11 +352,37 @@ the emergency recovery path.
    default route via `192.236.188.65`, `eth0`, and listening services. Check
    `systemctl status sshd caddy tailscaled comin recovery-reader
    recovery-copyparty` and `journalctl -b -u sops-install-secrets`.
-2. Confirm Tailscale on the edge: `tailscale status --json` reports node
+2. **Users, SSH and Home Manager:** confirm `getent passwd smores` reports
+   `/var/home/smores` and `id smores` includes `wheel`. From another tailnet
+   host verify `ssh smores@smoresnet true` works (the default login),
+   `ssh -o BatchMode=yes root@smoresnet true` still works key-only, and
+   password SSH is refused. As root on the edge, confirm
+   `/run/secrets-for-users/smores-password-hash` exists and `passwd -S root`
+   is not locked without printing the hash. Then bootstrap Home Manager once
+   as `smores`; use the commit `comin status --json` reports as installed, and
+   run `git`/`nix build` inside `nix shell nixpkgs#git` because the minimal
+   edge image has no system git and evaluating the `mitos` input needs it:
+
+   ```sh
+   mkdir -p ~/Repos/github.com/smores56
+   nix shell nixpkgs#git -c git clone https://github.com/smores56/homelab-nix.git \
+     ~/Repos/github.com/smores56/homelab-nix
+   nix shell nixpkgs#git -c git -C ~/Repos/github.com/smores56/homelab-nix \
+     checkout <installed-commit>
+   cd ~/Repos/github.com/smores56/homelab-nix
+   nix shell nixpkgs#git -c nix build \
+     .#homeConfigurations.smoresnet.activationPackage
+   ./result/activate
+   ```
+
+   Verify `loginctl show-user smores -p Linger` reports `Linger=yes` and
+   `systemctl --user is-active home-manager-auto-upgrade.timer` reports
+   `active`.
+3. Confirm Tailscale on the edge: `tailscale status --json` reports node
    `smoresnet` running with `Tags: ["tag:vps"]` and the same DNS name; from
    the tailnet confirm the node is approved. Verify known-host continuity from
    another machine plus a Warpgate root grant if present.
-3. Verify public sites and redirects against the unchanged DNS names:
+4. Verify public sites and redirects against the unchanged DNS names:
    - `https://sammohr.dev/` returns 200 with the site content and CSP;
    - `https://www.sammohr.dev/` 301 to the apex;
    - `https://resume.sammohr.dev/` 302 to the resume PDF release;
@@ -351,7 +393,7 @@ the emergency recovery path.
      `https://wallpapers.sammohr.dev/` reach their tailnet Service upstreams;
    - `https://cache.sammohr.dev/nix-cache-info` returns 200 and any path
      outside `/nix-cache-info`, `/*.narinfo`, `/nar/*` returns 404.
-4. Verify the recovery reader independently of the server:
+5. Verify the recovery reader independently of the server:
    - `https://recovery.sammohr.dev/` returns 401 with
      `WWW-Authenticate: Basic realm="Smores recovery"`;
    - with `smortress` powered off, log in with the family password from the
@@ -359,14 +401,14 @@ the emergency recovery path.
      (`206`/complete content), then `POST /lock` and confirm the next request
      is 401 again. This login/download is an operator gate because the
      password is never stored in the repo or SOPS secrets.
-5. Run an outside TCP scan against `192.236.188.99` (for example
+6. Run an outside TCP scan against `192.236.188.99` (for example
    `nmap -Pn -p-` from `smorespro` or another external network): only
    `443/tcp` must be open publicly. UDP `41641` and ICMP remain allowed by
    design; public SSH 22 and port 80 must fail. The temporary
    `homelab.edge.network.breakGlassPublicSsh` option, host setting and checks
    were removed on `main` after the 2026-12-30 cutover; do not leave a
    permanent public SSH rule in place.
-6. Confirm `comin status --json` reports the edge on the expected `main`
+7. Confirm `comin status --json` reports the edge on the expected `main`
    commit with `eval_status = "evaluated"`, `build_status = "built"` and
    `deployer.status = "done"`, and that `sops-install-secrets` succeeded. On
    the 4 GiB edge confirm `/etc/sysctl.d/60-nixos.conf` sets
@@ -403,5 +445,6 @@ trap - EXIT
 ```
 
 Extract the archive into a private directory to generate the manifest and
-verify the age key decrypts `secrets/smoresnet.yaml`; keep the archive and
-extracted tree owner-only (`0700` directories, `0600` files) and out of git.
+verify the age key decrypts `secrets/smoresnet.yaml` and
+`secrets/common.yaml`; keep the archive and extracted tree owner-only (`0700`
+directories, `0600` files) and out of git.

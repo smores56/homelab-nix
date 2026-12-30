@@ -52,10 +52,12 @@
           };
           authorizedKeys = lib.mkOption {
             type = lib.types.listOf lib.types.singleLineStr;
-            default = [ ];
+            default = [
+              "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBCJSfpDlTHnr5KOVXdZSDb5zT+Ak8zVDw0AVBJFZ6DHxHvFJ+6R2sUquzxuZITISySF1qEVZ60g7D5zrK7nzIC4dFO3LsjwXzK78uoE0D0gIH2EMi9mcoITWoIpMpVKZ4w== smores@smortress"
+            ];
             description = ''
-              Public SSH keys for smores, installed under
-              `/etc/ssh/authorized_keys.d/smores`.
+              Public SSH login keys for smores, shared by default across all
+              hosts and installed under `/etc/ssh/authorized_keys.d/smores`.
             '';
           };
         };
@@ -133,9 +135,9 @@
           fsType = "ext4";
         };
 
-        # Root is locked by default; smores is immutable with a password hash
-        # read at activation from a runtime file, or key-only when that file is
-        # absent. Both accounts authorize SSH keys through authorized_keys.d.
+        # Both accounts are immutable and share the smores password hash from
+        # the common users secret, read at activation; without it they are
+        # key-only. Both authorize SSH keys through authorized_keys.d.
         users.mutableUsers = false;
         users.groups.smores.gid = cfg.users.smores.gid;
         users.users.smores = {
@@ -149,13 +151,21 @@
           hashedPasswordFile = cfg.users.smores.passwordHashFile;
           openssh.authorizedKeys.keys = cfg.users.smores.authorizedKeys;
         };
-        users.users.root.openssh.authorizedKeys.keys = cfg.users.root.authorizedKeys;
+        users.users.root = {
+          hashedPasswordFile = cfg.users.smores.passwordHashFile;
+          openssh.authorizedKeys.keys = cfg.users.root.authorizedKeys;
+        };
         # The old hosts use zsh as the login shell; keep its stock NixOS setup.
         programs.zsh.enable = lib.mkDefault true;
 
-        # sops-nix decrypts only with the host's runtime age identity. No
-        # sops.secrets are declared here: a host adds them (with its own
-        # encrypted file) when that file exists.
+        # sops-nix decrypts only with the host's runtime age identity. The
+        # smores password hash is shared by every host through the common
+        # multi-recipient file; per-host secrets live in their own files.
+        sops.secrets.smores-password-hash = {
+          sopsFile = ../../secrets/common.yaml;
+          format = "yaml";
+          neededForUsers = true;
+        };
         sops.age = {
           keyFile = cfg.sops.ageKeyFile;
           generateKey = false;

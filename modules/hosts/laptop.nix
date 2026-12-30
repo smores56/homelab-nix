@@ -6,7 +6,6 @@
       {
         networking.hostName = "smorespro";
         homelab.base = {
-          ssh.allowUsers = [ "root" ];
           sudo.useRssh = false;
           tailscale.operator = "smores";
           users.root.authorizedKeys = [
@@ -14,11 +13,6 @@
           ];
         };
         sops.secrets = {
-          smores-password-hash = {
-            sopsFile = ../../secrets/smorespro.yaml;
-            format = "yaml";
-            neededForUsers = true;
-          };
           deploy-notify = {
             sopsFile = ../../secrets/smorespro.yaml;
             format = "yaml";

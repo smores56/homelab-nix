@@ -49,16 +49,18 @@ endpoints, recovery-kit contents) stay outside this public repository.
   all-btrfs image in a local VM (install, unlock, subvolume mounts, one
   backup's snapshot create/cleanup, restore).
 - The SOPS creation rules include the smortress machine age recipient for
-  `secrets/smortress.yaml` and `secrets/cache.yaml`. With an admin/YubiKey,
-  run `sops updatekeys secrets/smortress.yaml` and
-  `sops updatekeys secrets/cache.yaml`, then **commit and push the re-encrypted
-  ciphertext** to `main` before installing or booting (ciphertext is safe to
-  publish). Confirm both files now list the smortress machine recipient from
-  `.sops.yaml` (for example count it with `grep -c` without printing decrypted
-  values); without this, sops-nix cannot decrypt on first boot. Keep the host's
-  private age identity (the smortress machine key from the 1Password SOPS
-  entry) in the temporary copy and the recovery kit; never put it in the repo
-  or Nix store.
+  `secrets/smortress.yaml`, `secrets/cache.yaml`, and the shared
+  `secrets/common.yaml`. With an admin/YubiKey, run `sops updatekeys` on each
+  changed file, then **commit and push the re-encrypted ciphertext** to `main`
+  before installing or booting (ciphertext is safe to publish). Confirm each
+  file's SOPS metadata lists the `machine_smortress` age recipient from
+  `.sops.yaml` without printing decrypted values: `secrets/smortress.yaml` and
+  `secrets/cache.yaml` have three recipient stanzas each (admin, smortress
+  machine, YubiKey); `secrets/common.yaml` has five (admin, all three host
+  machines, YubiKey). Without this, sops-nix cannot decrypt on first boot.
+  Keep the host's private age identity (the smortress machine key from the
+  1Password SOPS entry) in the temporary copy and the recovery kit; never put
+  it in the repo or Nix store.
 - Verify the existing Restic password and R2 credentials in the new SOPS file
   match the live repositories, and that `warpgate-encryption-keys` matches the
   Warpgate database being restored. Take a fresh Immich logical dump with the
@@ -168,8 +170,9 @@ r-x and masks out the named-user write entries.
    - Restore `$SRC/old-root/home/` into `/var/home/smores/` (owned
      `1001:1001`). The old and new Tailscale identities must never be online
      together; the old 980 is wiped before the new host first boots.
-   - Confirm both SOPS files were re-encrypted, committed, and pushed with the
-     machine recipient before this first boot.
+   - Confirm all three SOPS files (`smortress.yaml`, `cache.yaml`, and
+     `common.yaml`) were re-encrypted, committed, and pushed with the machine
+     recipient before this first boot.
 2. **Raw (`/var/srv`)** — copy `$SRC/raw/` into `/var/srv/`. All groups:
    `books`, `calendar`, `email`, `files`, `github`, `music`, `photos`,
    `wallpapers`, plus empty/new `finance`, `history`, `sdlc`. `/var/srv`
@@ -245,20 +248,21 @@ ACL-bearing raw groups because POSIX ACLs are part of the access contract.
 1. Boot the 980 and unlock root with the offline passphrase. Verify the ESP,
    systemd-boot, LUKS mapping, and all seven btrfs subvolume mounts
    (`findmnt -t btrfs`, `btrfs subvolume list /`), and confirm sops-nix
-   decrypted both host secrets with the restored age key.
+   decrypted the host secrets and `secrets/common.yaml` with the restored age
+   key.
 2. Activate standalone Home Manager for `smores` once. The restored home does
    not include `~/Repos/github.com/smores56/homelab-nix`, and Nix evaluation of
    the `mitos` input needs `git`, which the minimal host image does not
    include before the first activation. Clone the repo at the installed
-   commit and build its pinned activation package using `git` from a nix
-   shell:
+   commit (`comin status --json` reports the installed `main` commit) and
+   build its pinned activation package using `git` from a nix shell:
 
    ```sh
    mkdir -p ~/Repos/github.com/smores56
    nix shell nixpkgs#git -c git clone https://github.com/smores56/homelab-nix.git \
      ~/Repos/github.com/smores56/homelab-nix
    nix shell nixpkgs#git -c git -C ~/Repos/github.com/smores56/homelab-nix \
-     checkout 5086b17
+     checkout <installed-commit>
    cd ~/Repos/github.com/smores56/homelab-nix
    nix shell nixpkgs#git -c nix build \
      .#homeConfigurations.smortress.activationPackage

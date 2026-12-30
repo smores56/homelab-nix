@@ -52,8 +52,8 @@ in
         fail "BIOS edge GRUB is not configured on /dev/vda"
       else if edge.services.openssh.settings.PermitRootLogin != "prohibit-password" then
         fail "root SSH is not key-only"
-      else if edge.services.openssh.settings.AllowUsers != [ "root" ] then
-        fail "SSH is not root-only"
+      else if edge.services.openssh.settings.AllowUsers != [ "smores" "root" ] then
+        fail "SSH must allow smores and root"
       else if edge.services.openssh.authorizedKeysInHomedir then
         fail "SSH must use authorized_keys.d, not home authorized_keys"
       else if !(edge.services.caddy.enable && !edge.services.caddy.openFirewall) then

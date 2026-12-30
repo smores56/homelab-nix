@@ -9,7 +9,6 @@ let
       {
         networking.hostName = "smorespro";
         homelab.base = {
-          ssh.allowUsers = [ "root" ];
           sudo.useRssh = false;
           tailscale.operator = "smores";
         };

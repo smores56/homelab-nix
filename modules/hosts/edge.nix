@@ -5,13 +5,15 @@
     modules = (with config.flake.modules.nixos; [ base deploy edge cache ]) ++ [
       {
         networking.hostName = "smoresnet";
+        # Standalone Home Manager's auto-upgrade timer is a user unit; keep
+        # it running at boot and after SSH logout.
+        users.users.smores.linger = true;
         # iets 0.5.1 eagerly maps its 4 GiB evaluator stack; the 4 GiB VPS
         # cannot satisfy that under the default overcommit heuristic, which
         # breaks comin's nix-instantiate. Upstream numtide/iets#858 makes the
         # stack lazily reserved; remove this once that fix is in the flake.
         boot.kernel.sysctl."vm.overcommit_memory" = 1;
         homelab.base = {
-          ssh.allowUsers = [ "root" ];
           ssh.allowAgentForwarding = false;
           sudo.useRssh = false;
           users.root.authorizedKeys = [

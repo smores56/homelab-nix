@@ -105,7 +105,7 @@
           };
           smoresnet = {
             HostName = "smoresnet";
-            User = "root";
+            User = "smores";
             IdentityFile = "~/.ssh/id_smortress";
             IdentitiesOnly = true;
             ForwardAgent = false;
