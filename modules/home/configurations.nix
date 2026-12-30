@@ -37,6 +37,7 @@ let
             frequency = "*:0/15";
             useFlake = true;
             flakeUrl = "github:smores56/homelab-nix#${host}";
+            flags = [ "--refresh" ];
           };
           systemd.user.services.home-manager-auto-upgrade.Service.ExecStopPost =
             "${recordResult}";

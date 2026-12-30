@@ -8,6 +8,7 @@
       ghToken = "${config.xdg.configHome}/gh/token";
       sshSocket = "${home}/.ssh/agent.sock";
       checkout = "${home}/Repos/github.com/smores56/homelab-nix";
+      homelabNix = "${config.xdg.configHome}/homelab-nix";
 
       mkFishPlugin = name: src: pkgs.runCommand "fish-plugin-${name}-hm" { } ''
         mkdir -p "$out"
@@ -22,6 +23,9 @@
       '';
     in
     {
+      xdg.configFile."homelab-nix".source =
+        config.lib.file.mkOutOfStoreSymlink checkout;
+
       home.sessionPath = [
         "${home}/.local/bin"
         "${config.home.profileDirectory}/bin"
@@ -183,7 +187,7 @@
         '';
 
         interactiveShellInit = ''
-          set -g HOMELAB_NIX "${checkout}"
+          set -g HOMELAB_NIX "${homelabNix}"
           set -g async_prompt_functions _pure_prompt_git fish_right_prompt
           # pure probes /proc/1/cgroup for containers, which hidepid hides on smortress.
           set -g pure_enable_container_detection false
