@@ -38,7 +38,12 @@ let
         _: g:
         lib.nameValuePair g.domain (vhost ''
           encode zstd gzip
-          reverse_proxy ${guestUpstream g}
+          # Caddy rewrites Host to the upstream name for HTTPS upstreams, and
+          # Tailscale Serve copies Host into X-Forwarded-Host; preserve the
+          # public Host so guest apps see the browser's origin.
+          reverse_proxy ${guestUpstream g} {
+            header_up Host {host}
+          }
         '')
       ) (lib.filterAttrs (_: g: g.domain != null) guests);
       guestDomains = map (g: g.domain) (

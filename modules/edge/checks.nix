@@ -105,6 +105,7 @@ in
         grep -q 'protocols tls1.2 tls1.3' "$config"
         grep -q 'disable_http_challenge' "$config"
         grep -q 'forward_auth 127.0.0.1:9898' "$config"
+        grep -q 'header_up Host {host}' "$config"
         grep -q 'header_up -Authorization' "$config"
         grep -q '@cache path /nix-cache-info /\*.narinfo /nar/\*' "$config"
         grep -q 'redir https://sammohr.dev{uri} 301' "$config"
