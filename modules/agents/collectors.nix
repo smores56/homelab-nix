@@ -293,7 +293,8 @@ let
             User = cfg.user;
             Group = cfg.group;
             UMask = "0077";
-            TimeoutStartSec = 900;
+            # Initial full-account Maildir sync takes longer than 15 minutes.
+            TimeoutStartSec = 7200;
             ImportCredential = [ cfg.mail.credential ];
             ExecStart = "${pkgs.isync}/bin/mbsync -c ${mbsyncConfig} -a";
             ReadWritePaths = [
