@@ -42,6 +42,53 @@ let
     { pkgs, ... }:
     let
       cwa = pkgs.callPackage ../../packages/calibre-web-automated/package.nix { };
+
+      # cwa password takes the password as a command-line argument, so update
+      # app.db directly while the web service is stopped instead. Re-applied on
+      # every start so SOPS/1Password stays the source of truth.
+      adminPasswordSync = pkgs.writeScriptBin "calibre-admin-password-sync" ''
+        #!${pkgs.python3.withPackages (ps: [ ps.werkzeug ])}/bin/python3
+        import os
+        import sqlite3
+        import sys
+
+        from werkzeug.security import check_password_hash, generate_password_hash
+
+        def main() -> int:
+            config_dir = os.environ["CWA_CONFIG_DIR"]
+            credentials_dir = os.environ["CREDENTIALS_DIRECTORY"]
+            with open(
+                os.path.join(credentials_dir, "CALIBRE_ADMIN_PASSWORD"), encoding="utf-8"
+            ) as f:
+                password = f.read().rstrip("\r\n")
+            if not password:
+                print("calibre-admin-password: credential is empty", file=sys.stderr)
+                return 1
+
+            db_path = os.path.join(config_dir, "app.db")
+            with sqlite3.connect(db_path) as db:
+                row = db.execute(
+                    "SELECT password FROM user WHERE lower(name) = 'admin'"
+                ).fetchone()
+                if row is None:
+                    print("calibre-admin-password: admin user not found", file=sys.stderr)
+                    return 1
+                current = row[0] or ""
+                try:
+                    matches = check_password_hash(current, password)
+                except ValueError:
+                    matches = False
+                if matches:
+                    return 0
+                db.execute(
+                    "UPDATE user SET password = ? WHERE lower(name) = 'admin'",
+                    (generate_password_hash(password),),
+                )
+            return 0
+
+        if __name__ == "__main__":
+            raise SystemExit(main())
+      '';
     in
     {
       microvm.shares = [
@@ -107,7 +154,13 @@ let
           User = "calibre";
           Group = "calibre";
           WorkingDirectory = stateDir;
+          # cwa init creates app.db on first boot before the password sync runs.
+          ExecStartPre = [
+            "${cwa}/bin/cwa init"
+            "${adminPasswordSync}/bin/calibre-admin-password-sync"
+          ];
           ExecStart = "${cwa}/bin/cwa run";
+          ImportCredential = [ "CALIBRE_ADMIN_PASSWORD" ];
           TimeoutStopSec = 30;
           KillMode = "mixed";
           Restart = "on-failure";
@@ -131,6 +184,12 @@ in
   guests.calibre = {
     inherit address port domain;
     module = guestModule;
+    credentials.admin-password = {
+      credential = "CALIBRE_ADMIN_PASSWORD";
+      sopsFile = ../../secrets/smortress.yaml;
+      key = "calibre-admin-password";
+      format = "yaml";
+    };
   };
 
   perSystem = { pkgs, ... }:
@@ -244,6 +303,25 @@ in
           msg = "service ExecStart";
         }
         {
+          ok = svc.serviceConfig.ImportCredential == [ "CALIBRE_ADMIN_PASSWORD" ];
+          msg = "service ImportCredential";
+        }
+        {
+          ok =
+            builtins.length svc.serviceConfig.ExecStartPre == 2
+            && lib.hasSuffix "/bin/cwa init" (builtins.elemAt svc.serviceConfig.ExecStartPre 0)
+            && lib.hasSuffix "/bin/calibre-admin-password-sync" (
+              builtins.elemAt svc.serviceConfig.ExecStartPre 1
+            );
+          msg = "service ExecStartPre";
+        }
+        {
+          ok =
+            guestCfg.microvm.credentialFiles.CALIBRE_ADMIN_PASSWORD
+            == "/run/secrets/calibre-admin-password";
+          msg = "guest admin password credential";
+        }
+        {
           ok = svc.serviceConfig.WorkingDirectory == "/var/lib/state/calibre";
           msg = "service WorkingDirectory";
         }
@@ -314,6 +392,17 @@ in
         {
           ok = builtins.elem "d /var/lib/state/calibre 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules;
           msg = "host storage tmpfiles rule";
+        }
+        {
+          ok =
+            hostCfg.sops.secrets."calibre-admin-password".owner == "microvm"
+            && hostCfg.sops.secrets."calibre-admin-password".key == "calibre-admin-password"
+            && hostCfg.sops.secrets."calibre-admin-password".format == "yaml"
+            && hostCfg.sops.secrets."calibre-admin-password".mode == "0400"
+            && hostCfg.sops.secrets."calibre-admin-password".restartUnits == [
+              "microvm@calibre.service"
+            ];
+          msg = "host calibre admin password SOPS secret";
         }
         {
           ok = hostCfg.services.restic.backups.books-r2.paths == [ "/raw/books" "/state/calibre" ];
