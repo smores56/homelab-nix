@@ -127,6 +127,9 @@
         wants = [ "network-online.target" ];
         after = [ "network-online.target" ];
         unitConfig.RequiresMountsFor = [ "/var/lib/state/stremio" ];
+        # server.js probes child processes with ps, which systemd's default
+        # service PATH does not include.
+        path = [ pkgs.procps ];
         environment = {
           CASTING_DISABLED = "1";
           APP_PATH = "/var/lib/state/stremio";
@@ -151,7 +154,9 @@
           ReadWritePaths = [ "/var/lib/state/stremio" ];
           PrivateDevices = false;
           DevicePolicy = "closed";
-          DeviceAllow = [ "/dev/dri rw" ];
+          # /dev/dri is a directory, not a device node; allow the DRM device
+          # group so hardware transcoding can open card/render nodes.
+          DeviceAllow = [ "char-drm rw" ];
         };
       };
 

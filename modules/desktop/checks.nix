@@ -89,7 +89,8 @@ in
           && lib.hasInfix "/share/stremio-service/stremio-runtime" desktop.systemd.services.stremio.serviceConfig.ExecStart
           && desktop.systemd.services.stremio.serviceConfig.Restart == "always"
           && desktop.systemd.services.stremio.serviceConfig.TimeoutStartSec == 120
-          && desktop.systemd.services.stremio.serviceConfig.DeviceAllow == [ "/dev/dri rw" ]
+          && lib.any (p: lib.getName p == "procps") desktop.systemd.services.stremio.path
+          && desktop.systemd.services.stremio.serviceConfig.DeviceAllow == [ "char-drm rw" ]
           && desktop.systemd.services.stremio.serviceConfig.ReadWritePaths == [ "/var/lib/state/stremio" ]) "Stremio unit definition is wrong")
         (require (lib.hasInfix "tcp dport { 11470, 12470 } drop" desktop.networking.firewall.extraInputRules) "Stremio loopback-only firewall rule is missing")
         (require (lib.any (r: lib.hasPrefix "d /var/lib/state/stremio 0750 1000 1000" r) desktop.systemd.tmpfiles.rules) "Stremio state tmpfiles rule is missing")
