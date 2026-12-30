@@ -214,6 +214,7 @@ let
             "::1"
             "agent-gateway"
             "agent-browser"
+            "10.0.0.23"
             "inference"
           ];
           description = "Proxy bypass list for local gateway, browser and model hosts.";
@@ -221,8 +222,8 @@ let
 
         browserCdpUrl = lib.mkOption {
           type = lib.types.str;
-          default = "http://agent-browser:9222";
-          description = "CDP URL exported as AGENT_BROWSER_CDP.";
+          default = "http://10.0.0.23:9222";
+          description = "CDP URL exported as AGENT_BROWSER_CDP; use an IP literal because Chromium rejects non-IP Host headers.";
         };
 
         warpgateHost = lib.mkOption {
@@ -381,9 +382,10 @@ in
           (coding.systemd.services.opencode-coding.serviceConfig.ImportCredential == [
             "OPENCODE_SERVER_PASSWORD"
           ])
-          (coding.systemd.services.opencode-coding.environment.AGENT_BROWSER_CDP == "http://agent-browser:9222")
+          (coding.systemd.services.opencode-coding.environment.AGENT_BROWSER_CDP == "http://10.0.0.23:9222")
           (coding.systemd.services.opencode-coding.environment.HTTPS_PROXY == "http://agent-gateway:18012")
           (lib.hasInfix "agent-browser" coding.systemd.services.opencode-coding.environment.NO_PROXY)
+          (lib.hasInfix "10.0.0.23" coding.systemd.services.opencode-coding.environment.NO_PROXY)
           (lib.any (p: lib.hasPrefix "bash" (p.pname or "")) coding.systemd.services.opencode-coding.path)
           (lib.any (p: (p.pname or "") == "agent-browser") coding.systemd.services.opencode-coding.path)
           (lib.elem 49374 coding.networking.firewall.allowedTCPPorts)

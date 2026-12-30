@@ -314,6 +314,35 @@ let
             after = [ "immich-state-dirs.service" ];
           };
 
+          # The restored cluster was initialised by the Podman-era image with
+          # superuser `immich` (no `postgres` role). Stock NixOS PostgreSQL
+          # units connect as OS user postgres, so add the role once, after the
+          # server is accepting connections and before postgresql-setup runs.
+          immich-postgres-role = {
+            description = "Ensure the postgres role exists for the restored Immich cluster";
+            requires = [ "postgresql.service" ];
+            after = [ "postgresql.service" ];
+            before = [ "postgresql-setup.service" ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = pkgs.writeShellScript "immich-postgres-role" ''
+                set -euo pipefail
+                psql=${pkgs.postgresql_17}/bin/psql
+                runuser=${pkgs.util-linux}/bin/runuser
+                if "$runuser" -u postgres -- "$psql" -d postgres -tAc 'SELECT 1' >/dev/null 2>&1; then
+                  exit 0
+                fi
+                "$runuser" -u immich -- "$psql" -d postgres -v ON_ERROR_STOP=1 \
+                  -c 'CREATE ROLE postgres LOGIN SUPERUSER'
+              '';
+            };
+          };
+          postgresql-setup = {
+            requires = [ "immich-postgres-role.service" ];
+            after = [ "immich-postgres-role.service" ];
+          };
+
           # systemd reads EnvironmentFile before credentials exist, so copy the
           # runtime credential to the stable secretsFile path first.
           immich-db-env = {
@@ -436,6 +465,13 @@ let
         {
           ok = c.systemd.services.immich-server.unitConfig.RequiresMountsFor == "/data /data/library";
           msg = "immich-server RequiresMountsFor media and library";
+        }
+        {
+          ok =
+            builtins.hasAttr "immich-postgres-role" c.systemd.services
+            && builtins.elem "immich-postgres-role.service" c.systemd.services.postgresql-setup.requires
+            && builtins.elem "immich-postgres-role.service" c.systemd.services.postgresql-setup.after;
+          msg = "postgres role bootstrap before postgresql-setup";
         }
         {
           ok =

@@ -8,7 +8,7 @@ case ${1:-} in
         # shellcheck source=/dev/null
         [ -r "$env" ] && . "$env"
         if [ -z "${AGENT_BROWSER_CDP:-}" ]; then
-            export AGENT_BROWSER_CDP=http://agent-browser:9222
+            export AGENT_BROWSER_CDP=http://10.0.0.23:9222
         fi
         exec bash -c "$2"
         ;;

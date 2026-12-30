@@ -26,14 +26,16 @@ let
 
       warpgateStart = pkgs.writeShellApplication {
         name = "warpgate-start";
-        runtimeInputs = [ pkgs.coreutils ];
+        runtimeInputs = [ pkgs.coreutils pkgs.gnused ];
         text = ''
           umask 077
           state=${lib.escapeShellArg wg.stateDir}
           cfg="$state/config.yaml"
+          tmp="$cfg.tmp"
           credentials="''${CREDENTIALS_DIRECTORY:-}"
           warpgate=${lib.escapeShellArg (lib.getExe wg.package)}
           mkdir -p "$state"
+          trap 'rm -f "$tmp"' EXIT
 
           if [ ! -e "$state/.bootstrap-complete" ]; then
             rm -f "$state/bootstrap.yaml"
@@ -55,11 +57,14 @@ let
             : > "$state/.bootstrap-complete"
           fi
 
-          cp ${renderedConfig} "$cfg"
-          ${lib.optionalString (wg.databaseUrlFile != null) ''
-            sed -e '/^database_url: null/d' ${renderedConfig} > "$cfg"
-            cat "$credentials/databaseUrl" >> "$cfg"
+          ${if wg.databaseUrlFile != null then ''
+            sed -e '/^database_url: null/d' ${renderedConfig} > "$tmp"
+            cat "$credentials/databaseUrl" >> "$tmp"
+          '' else ''
+            cat ${renderedConfig} > "$tmp"
           ''}
+          chmod 0600 "$tmp"
+          mv -f "$tmp" "$cfg"
           ${lib.optionalString (wg.databaseEncryptionKeysFile != null) ''
             set -a
             # shellcheck disable=SC1091
@@ -733,6 +738,7 @@ in
         test -r ${moduleCfg.homelab.access.rootAccess.assetsDir}/favicon.ico
         test -r ${moduleCfg.homelab.access.rootAccess.assetsDir}/fonts/work-sans-latin.woff2
         grep -q 'run --enable-admin-token' ${moduleCfg.systemd.services.warpgate.serviceConfig.ExecStart}
+        grep -q 'mv -f "$tmp" "$cfg"' ${moduleCfg.systemd.services.warpgate.serviceConfig.ExecStart}
         grep -q 'config apply --yes' ${moduleCfg.systemd.services.warpgate-gitops.serviceConfig.ExecStart}
         grep -q 'must run as root' ${moduleCfg.systemd.services.root-access-broker.environment.ROOT_ACCESS_WARPGATE_ACCESS}
         grep -q 'credentials/databaseUrl' ${overriddenCfg.systemd.services.warpgate.serviceConfig.ExecStart}
