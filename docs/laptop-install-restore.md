@@ -20,11 +20,25 @@ secrets) stays outside this public repository.
 - **Unlock:** interactive passphrase keyslot plus three YubiKey FIDO2 keyslots
   (`fido2-device=auto` in initrd). There is no TPM unlock and no Tang-over-Wi-Fi
   unlock; the old laptop's Tang-over-Wi-Fi candidate is dropped.
-- **Secure Boot:** the live laptop currently has Secure Boot enabled, while
-  this configuration installs unsigned systemd-boot and an unsigned kernel.
-  Disable Secure Boot in firmware before installing, or add signed boot (for
-  example lanzaboote) as a separate change. A stock install will not boot with
-  Secure Boot enabled.
+- **Secure Boot:** this configuration installs unsigned systemd-boot and an
+  unsigned kernel. The Framework Laptop 13 Pro (Insyde BIOS) ships with Secure
+  Boot enabled, so disable it in firmware before booting the NixOS installer
+  USB or installing:
+  1. Power off the laptop, then power on and press **F2** repeatedly during
+     boot to enter BIOS setup (from the old Fedora system,
+     `sudo systemctl reboot --firmware-setup` also enters setup).
+  2. Open **Administer Secure Boot** (or **Security -> Secure Boot** on older
+     firmware), set **Enforce Secure Boot** / **Secure Boot** to **Disabled**,
+     and save with **F10**.
+  3. In Fedora verify `mokutil --sb-state` reports `SecureBoot disabled`;
+     later on NixOS verify `bootctl status` or `mokutil --sb-state` shows Secure
+     Boot disabled. `mokutil --disable-validation` only relaxes shim validation
+     and is **not** enough for unsigned systemd-boot/kernel. Alternatively add
+     signed boot (for example lanzaboote) as a separate change. Disabling
+     Secure Boot does not stop the old Fedora install from booting until it is
+     wiped.
+  4. Use **F12** at power-on for the one-time boot menu to select the NixOS
+     installer USB.
 - **Boot menu:** hidden with a zero timeout (`boot.loader.timeout = 0`). If the
   system stops booting, recover with a live USB or
   `nixos-rebuild --rollback` from a working generation.
@@ -35,93 +49,131 @@ secrets) stays outside this public repository.
 
 ### Repo and secrets gates
 
-- `nix build .#all-checks` is green and `main` has the laptop branch.
-- `main-protection` is enabled and requires CI `check` before merge, because
-  comin on the laptop follows `main`.
+- `nix build .#all-checks` is green and `main` has the laptop configuration and
+  runbook. `main-protection` is enabled and requires CI `check` before merge,
+  because comin on the laptop follows `main`.
 - The shared machine age recipient is in the `smorespro` creation rule in
-  `.sops.yaml`. In a checkout containing that rule, with the admin age identity
-  (`~/.config/sops/keys.age`) or a YubiKey available, re-encrypt the laptop
-  secrets and commit the ciphertext:
-
-  ```sh
-  sops updatekeys secrets/smorespro.yaml
-  git add secrets/smorespro.yaml
-  git commit -m 'chore(secrets): re-encrypt laptop secrets for machine recipient'
-  ```
-
-  Confirm the file now has five recipient stanzas without printing any values:
+  `.sops.yaml`; `secrets/smorespro.yaml` has five recipient stanzas. Confirm
+  without printing values:
 
   ```sh
   grep -c 'recipient: age1' secrets/smorespro.yaml
   ```
 
-- Stage the shared machine age identity at `/var/lib/homelab/age/keys.txt`
-  (`0400 root:root`) on the new root before first boot. Copy it from the old
-  laptop root (`/var/lib/homelab/age/keys.txt`) into the backup and recovery
-  kit, or from the recovery kit if it is not readable. A new identity will not
-  decrypt `secrets/smorespro.yaml`, and sops-nix needs this key before the
-  `smores` account can receive `/run/secrets-for-users/smores-password-hash` and
-  comin can page.
+- Confirm the old root-only machine age identity `/var/lib/homelab/age/keys.txt`
+  is already in the existing backup/recovery kit (if not, copy it from the old
+  laptop root into that backup before wiping). Restore it to the new root at
+  `/var/lib/homelab/age/keys.txt`, mode `0400 root:root`, before first boot. A
+  new identity will not decrypt `secrets/smorespro.yaml`, and sops-nix needs
+  this key before the `smores` account can receive
+  `/run/secrets-for-users/smores-password-hash` and comin can page.
 - Confirm the three YubiKeys are available and remember their PINs. Check that
   `smortress` is still reachable and administrable from another machine/phone
   (Warpgate or direct key) before wiping the laptop.
 
-### Carry-over backup
+### Cutover backup (text documents + OpenCode state only)
 
-Back up to an independent encrypted disk. The backup contains plaintext keys,
-Wi-Fi PSKs, app data and owner secrets: never commit it, print it or leave a
-copy on the new system.
+Everything else on the laptop is already saved elsewhere or is regenerated.
+Create one private cutover archive on an independent encrypted disk; do not
+leave it only on the laptop. It contains two things:
 
-1. **Home and app data:**
+1. Text files under `~/Documents` and `~/Downloads` (Markdown, scripts, logs,
+   JSON/XML, manifests, etc.). PDFs, tarballs, gzip blobs, `.pyc` files and
+   cache trees are excluded.
+2. OpenCode state needed to keep sessions and agent memory: `~/.config/opencode`,
+   the `~/.local/share/opencode` session database + `files/` + `snapshot/`,
+   and `~/.local/state/opencode` minus volatile runtime files. The SQLite
+   database is snapshotted with SQLite's backup API so it is consistent even
+   while OpenCode is running.
 
-   ```sh
-   BACKUP=/path/to/mounted/backup
-   sudo mkdir -p "$BACKUP/home" "$BACKUP/root"
-   sudo rsync -aHAX --numeric-ids \
-     --exclude='.cache/' \
-     --exclude='.local/share/containers/' \
-     --exclude='.local/share/flatpak/' \
-     /var/home/smores/ "$BACKUP/home/"
-   ```
+Set `BACKUP` to the mounted independent backup directory and run:
 
-   This includes `~/.config`, `~/.var/app`, `~/.local/share/Steam`, `~/Sync`,
-   `~/.ssh`, `~/.config/sops` (`keys.age` and `fido2-identity.txt`),
-   `~/.config/opencode`, `~/.config/noctalia`, and the rest of the home. Keep
-   `~/Sync` consistent (or accept a snapshot; Syncthing can rescan).
+```sh
+BACKUP=/path/to/mounted/backup
+STAGE=$(mktemp -d /tmp/smorespro-cutover.XXXXXX)
+mkdir -p "$STAGE/home/.config/opencode" \
+  "$STAGE/home/.local/share/opencode" \
+  "$STAGE/home/.local/state/opencode"
 
-2. **Root-owned identity, credentials and state** outside home:
+# 1. Text files from Documents and Downloads, preserving relative paths.
+cd "$HOME"
+find Documents Downloads -type f \
+  -not -path 'Documents/.rumdl_cache/*' \
+  -not -path '*/__pycache__/*' \
+  -print0 |
+while IFS= read -r -d '' f; do
+  case "$(file -b --mime-type "$f")" in
+    text/*|application/json|application/xml|application/x-shellscript|inode/x-empty)
+      printf '%s\0' "$f" ;;
+  esac
+done > "$STAGE/text-files.list"
+tar --null -T "$STAGE/text-files.list" -cf - | tar -C "$STAGE/home" -xf -
 
-   ```sh
-   sudo tar -C / -cpf "$BACKUP/root/carry.tar" \
-     etc/NetworkManager/system-connections \
-     etc/ssh/ssh_host_* \
-     var/lib/homelab/age/keys.txt \
-     var/lib/tailscale \
-     var/lib/state/syncthing/config \
-     var/lib/state/syncthing/versions \
-     var/lib/state/stremio \
-     var/lib/fprint \
-     var/lib/bluetooth
-   ```
+# 2. OpenCode config/state and a consistent SQLite session snapshot.
+rsync -a --exclude='service.json' \
+  "$HOME/.config/opencode/" "$STAGE/home/.config/opencode/"
+python3 - "$STAGE/home/.local/share/opencode/opencode.db" <<'PY'
+import os
+import sqlite3
+import sys
 
-   | Item | Why carry it | Restore owner/mode |
-   | --- | --- | --- |
-   | `etc/NetworkManager/system-connections` | Wi-Fi and network profiles; not in home | `0600 root:root` files, directory owned by root |
-   | `etc/ssh/ssh_host_*` | preserve laptop SSH identity so Warpgate's known host stays valid | private keys `0600 root:root`, public keys `0644 root:root` |
-   | `var/lib/homelab/age/keys.txt` | sops-nix machine identity for `secrets/smorespro.yaml` | `0400 root:root`; `/var/lib/homelab` `0711` (old live was `0700`), `age` `0700` |
-   | `var/lib/tailscale` | preserve the tailnet node identity and address; otherwise join fresh and update the ACL | `0700 root:root` |
-   | `var/lib/state/syncthing/{config,versions}` | Syncthing device identity, pairing and version history | directory files `1000:1000`; `config`/`versions` `0750` (live `config` was `0700`; new tmpfiles sets `0750`), parent `root:root 0755` |
-   | `var/lib/state/stremio` | Stremio server settings | `0750 1000:1000` |
-   | `var/lib/fprint` | fingerprint enrollments (skip re-enrollment) | `0700 root:root` |
-   | `var/lib/bluetooth` | Bluetooth pairings | `0700 root:root` |
+src = sqlite3.connect(
+    f"file:{os.path.expanduser('~/.local/share/opencode/opencode.db')}?mode=ro",
+    uri=True,
+)
+dst = sqlite3.connect(sys.argv[1])
+with dst:
+    src.backup(dst)
+src.close()
+dst.close()
+PY
+rsync -a "$HOME/.local/share/opencode/files/" \
+  "$STAGE/home/.local/share/opencode/files/"
+rsync -a "$HOME/.local/share/opencode/snapshot/" \
+  "$STAGE/home/.local/share/opencode/snapshot/"
+rsync -a --exclude='pty/' --exclude='locks/' --exclude='service.json' \
+  "$HOME/.local/state/opencode/" "$STAGE/home/.local/state/opencode/"
+chmod 0600 "$STAGE/home/.local/share/opencode/opencode.db"
+chmod 0700 "$STAGE/home/.local/share/opencode" \
+  "$STAGE/home/.local/state/opencode"
 
-   YubiKey U2F handles and the SOPS FIDO2 identity live in home
-   (`~/.config/sops/fido2-identity.txt`) and in the committed
-   `/etc/u2f_mappings`; keep both in the backup. Do not print them.
+# Verify the snapshot, then write the archive and remove the plaintext stage.
+python3 - "$STAGE/home/.local/share/opencode/opencode.db" <<'PY'
+import sqlite3
+import sys
 
-3. **Verify the backup** by listing the archive, checking a sample home file,
-   checking `secrets/smorespro.yaml` recipient count and verifying the machine
-   age key file is present without displaying it. Then unmount the backup disk.
+con = sqlite3.connect(sys.argv[1])
+print(con.execute("pragma integrity_check").fetchone()[0])
+print("sessions:", con.execute("select count(*) from session_v2").fetchone()[0])
+con.close()
+PY
+ARCHIVE="$BACKUP/smorespro-cutover.tar.gz"
+tar -C "$STAGE/home" -czf "$ARCHIVE" .
+rm -rf "$STAGE"
+tar -tzf "$ARCHIVE" | sed -n '1,30p'
+```
+
+Record `ARCHIVE` and keep it with the independent backup. Verify the archive
+contains both `Documents`/`Downloads` text files and `.local/share/opencode`,
+`.config/opencode`, `.local/state/opencode`; keep it private because it carries
+agent memory and OpenCode credentials.
+
+### Carry-over items already saved elsewhere
+
+These root-owned/config items are not in the cutover archive; restore them from
+the existing backup or recovery kit into `/mnt` before first boot. Confirm the
+backup contains them before wiping:
+
+| Item | Why carry it | Restore owner/mode |
+| --- | --- | --- |
+| `etc/NetworkManager/system-connections` | Wi-Fi and network profiles; not in home | `0600 root:root` files, directory owned by root |
+| `etc/ssh/ssh_host_*` | preserve laptop SSH identity so Warpgate's known host stays valid | private keys `0600 root:root`, public keys `0644 root:root` |
+| `var/lib/homelab/age/keys.txt` | sops-nix machine identity for `secrets/smorespro.yaml` | `0400 root:root`; `/var/lib/homelab` `0711`, `age` `0700` |
+| `var/lib/tailscale` | preserve the tailnet node identity and address; otherwise join fresh and update the ACL | `0700 root:root` |
+| `var/lib/state/syncthing/{config,versions}` | Syncthing device identity, pairing and version history | directory files `1000:1000`; `config`/`versions` `0750`, parent `0755` |
+| `var/lib/state/stremio` | Stremio server settings | `0750 1000:1000` |
+| `var/lib/fprint` | fingerprint enrollments (skip re-enrollment) | `0700 root:root` |
+| `var/lib/bluetooth` | Bluetooth pairings | `0700 root:root` |
 
 ### Live state to record (read-only)
 
@@ -139,36 +191,88 @@ enrollment state and whether `/var/lib/tailscale` exists. Do not print
 
 ## Install
 
+The primary install path is disko + nixos-install driven by `nixos-anywhere`
+from a second host while the laptop is booted from the NixOS installer USB.
+`--phases disko,install` omits kexec and reboot, so `/mnt` and SSH stay alive
+for the carry-over restore before first boot.
+
 1. Boot the prepared NixOS installer USB (keep it available as the rescue
-   medium). Install with disko from the current `main` flake, either in the
-   installer console with `nixos-install --flake <checkout>#smorespro`, or
-   remotely with `nixos-anywhere --phases disko,install --flake
-   <checkout>#smorespro` against the installer target (only the `disko,install`
-   phases, so it does not reboot). Supply the new offline LUKS passphrase at
-   the interactive `askPassword` prompt. Verify disko names only
-   `nvme-XPG_MARS_970_PLUS_2Q02291QG22Y`.
-2. **Do not reboot into the new system yet.** With the new root mounted at
-   `/mnt`, restore before first boot:
-   - Restore home (`rsync -aHAX --numeric-ids "$BACKUP/home/" /mnt/var/home/smores/`)
-     and ensure `/mnt/var/home/smores` is `1000:1000` (`smores:smores`).
-   - Extract the root carry archive with numeric ownership:
-     `sudo tar -C /mnt -xpf "$BACKUP/root/carry.tar" --numeric-owner`.
-   - Re-create the top-level directories and modes from the table above,
-     especially `/mnt/var/lib/homelab` (`0711 root:root`), `age` (`0700`) and
-     `keys.txt` (`0400`), `/mnt/var/lib/state` (`0755 root:root`),
-     `/mnt/var/lib/state/syncthing` (`0755 root:root`) and its `config` and
-     `versions` children (`0750 1000:1000`), `/mnt/var/lib/state/stremio`
-     (`0750 1000:1000`), `/mnt/var/lib/fprint` and `/mnt/var/lib/bluetooth`
-     (`0700 root:root`).
-   - Ensure `/mnt/etc/NetworkManager/system-connections` files are `0600
-     root:root` and `/mnt/etc/ssh/ssh_host_*` private keys are `0600
-     root:root`.
-   - Verify `secrets/smorespro.yaml` decrypts with the staged machine identity
-     without printing values (`sudo env
-     SOPS_AGE_KEY_FILE=/mnt/var/lib/homelab/age/keys.txt sops -d
-     secrets/smorespro.yaml >/dev/null` from the checkout). Do not print the
-     decrypted output or keys.
-3. Enroll the three YubiKeys for disk unlock before relying on them. On the
+   medium; F12 opens the laptop boot menu). Connect the installer to the
+   network, confirm `ip -4 route`, and set a throwaway root password in the
+   installer console:
+
+   ```sh
+   echo 'root:<throwaway>' | chpasswd
+   ```
+
+2. From another host holding a `main` checkout of this repo, build the pinned
+   `nixos-anywhere` and run the install against the installer's IP. Supply the
+   new offline LUKS passphrase at disko's interactive `askPassword` prompt.
+   Use the rootless `NP_RUNTIME=proot` wrapper shown in
+   [the edge runbook](edge-install.md) if the source host uses `nix-portable`;
+   omit that wrapper and `--offline` on a host with a normal Nix daemon such as
+   `smortress`:
+
+   ```sh
+   ANYWHERE="$(NIX_BUILD_CORES=2 nix build --no-link --print-out-paths \
+     .#nixosConfigurations.smorespro.pkgs.nixos-anywhere \
+     --option max-jobs 1 --cores 2)"
+   NIX_BUILD_CORES=2 SSHPASS='<throwaway>' \
+   NP_RUNTIME=proot nix shell --offline "$ANYWHERE" -c nixos-anywhere \
+     --flake .#smorespro \
+     --target-host root@<installer-ip> \
+     --ssh-option UserKnownHostsFile=/tmp/laptop-installer-known-hosts \
+     --ssh-option StrictHostKeyChecking=accept-new \
+     --env-password \
+     --phases disko,install \
+     --build-on local \
+     --no-disko-deps \
+     --no-substitute-on-destination \
+     --option max-jobs 1 \
+     --option cores 2
+   ```
+
+   Verify disko names only `nvme-XPG_MARS_970_PLUS_2Q02291QG22Y`. If the
+   interactive passphrase prompt cannot be answered through `nixos-anywhere`,
+   stop before retrying and use the fallback in step 3 rather than running
+   disko twice.
+3. **Do not reboot into the new system yet.** Fallback if `nixos-anywhere`
+   cannot be used: in the installer console run disko from the current `main`
+   checkout directly, then `nixos-install --flake <checkout>#smorespro`,
+   supplying the offline passphrase at the disko prompt. With the new root
+   mounted at `/mnt`, restore everything below before the first boot.
+4. **Restore the cutover archive into the new home.** Copy
+   `smorespro-cutover.tar.gz` to the installer target (or mount the backup
+   disk there), then extract it as root so numeric ownership is preserved:
+
+   ```sh
+   sudo install -d -o 1000 -g 1000 -m 0700 /mnt/var/home/smores
+   sudo tar -xzpf /path/to/smorespro-cutover.tar.gz \
+     -C /mnt/var/home/smores --numeric-owner
+   sudo chown -R 1000:1000 \
+     /mnt/var/home/smores/Documents \
+     /mnt/var/home/smores/Downloads \
+     /mnt/var/home/smores/.config/opencode \
+     /mnt/var/home/smores/.local/share/opencode \
+     /mnt/var/home/smores/.local/state/opencode
+   ```
+
+5. **Restore the carry-over items from the existing backup** into `/mnt`
+   using the ownership/modes in the table above, especially
+   `/mnt/var/lib/homelab` (`0711 root:root`), `age` (`0700`) and `keys.txt`
+   (`0400`), `/mnt/var/lib/state` (`0755 root:root`),
+   `/mnt/var/lib/state/syncthing` (`0755 root:root`) and its `config` and
+   `versions` children (`0750 1000:1000`),
+   `/mnt/var/lib/state/stremio` (`0750 1000:1000`), `/mnt/var/lib/fprint`
+   and `/mnt/var/lib/bluetooth` (`0700 root:root`). Ensure
+   `/mnt/etc/NetworkManager/system-connections` files are `0600 root:root`
+   and `/mnt/etc/ssh/ssh_host_*` private keys are `0600 root:root`.
+   Verify `secrets/smorespro.yaml` decrypts with the staged machine identity
+   without printing values (`sudo env
+   SOPS_AGE_KEY_FILE=/mnt/var/lib/homelab/age/keys.txt sops -d
+   secrets/smorespro.yaml >/dev/null` from the checkout). Do not print the
+   decrypted output or keys.
+6. Enroll the three YubiKeys for disk unlock before relying on them. On the
    new LUKS partition (identify it from `lsblk` on the target disk), repeat:
 
    ```sh
@@ -179,7 +283,7 @@ enrollment state and whether `/var/lib/tailscale` exists. Do not print
    and record the keyslot count without printing any secret. If enrollment is
    deferred, boot with the passphrase first and enroll before enabling FIDO2
    unlock.
-4. `sync`, unmount the backup and `/mnt`, then reboot from the laptop disk.
+7. `sync`, unmount the backup and `/mnt`, then reboot from the laptop disk.
 
 ## First boot and Home Manager
 
@@ -201,55 +305,42 @@ enrollment state and whether `/var/lib/tailscale` exists. Do not print
    From another checkout or with a matching Home Manager CLI:
    `nix run github:nix-community/home-manager -- switch --flake
    github:smores56/homelab-nix#smorespro`.
-3. Launch each nixpkgs app once, close it, then migrate only the missing state
-   from the backed-up Flatpak profiles:
-   - Keep native `~/.config/discord`, `~/.config/obsidian`,
-     `~/.config/1Password`, `~/.config/zen`, `~/.config/GIMP` and
-     `~/.local/share/Steam`; they are newer or larger than the Flatpak copies.
-     Verify Obsidian's vault points at `~/Sync/notes` and Zen still loads the
-     forced 1Password extension.
-   - Copy Krita's `kritarc`/`kritadisplayrc` and `data/krita` into
-     `~/.config` and `~/.local/share/krita`.
-   - Copy VLC's `vlcrc`, `vlc-qt-interface.conf` and `ml.xspf` into
-     `~/.config/vlc` and `~/.local/share/vlc`.
-   - Launch `fastmail` once to create its Electron profile directory, close it,
-     then copy the missing profile files (cookies, storage, preferences,
-     `environment-config.json`, no caches) from the backed-up
-     `~/.var/app/com.fastmail.Fastmail/config/com.fastmail.Fastmail/`. Verify
-     the mailto/calendar/webcal handlers after login.
-   - Nothing to migrate for Transmission, MuseScore or Evince/Papers; drop
-     Bazaar and the Flatpak runtime.
-   - Remove the old self-updating OpenCode desktop install from the restored
-     home after confirming the nixpkgs package works:
-     `rm -rf ~/.local/opt/opencode-desktop`,
-     `rm -f ~/.local/share/applications/ai.opencode.desktop.desktop`, and any
-     old `ai.opencode.desktop` files under `~/.local/share/icons/hicolor`.
-     Remove the old `ai.opencode.opencode` Flatpak data after the new
-     `opencode-desktop` opens; keep `~/.config/opencode`,
-     `~/.config/ai.opencode.desktop` and agent state.
-4. Verify Tailscale: if `/var/lib/tailscale` was restored, check
+3. Verify the migrated OpenCode sessions: launch the nixpkgs OpenCode Desktop
+   or CLI, confirm the old session list/projects and agent memory files are
+   present, and check `~/.local/share/opencode/opencode.db` integrity. Home
+   Manager supplies the repo's `opencode.json`/`AGENTS.md`/skills/plugins;
+   preserve the restored credentials and user state under `~/.config/opencode`.
+   The old self-updating OpenCode install is not carried over; if restoring
+   other home state from an existing backup, remove
+   `~/.local/opt/opencode-desktop`, its user desktop entry, old hicolor icons
+   and old `ai.opencode.opencode` Flatpak data after confirming the nixpkgs
+   package works.
+4. Launch each nixpkgs app once, close it, then migrate any app state that is
+   restored from the existing backups per
+   `~/Documents/laptop-app-data-migration.md` (Krita, VLC, Fastmail; keep
+   native state for Discord, Obsidian, 1Password, Zen, Steam and GIMP).
+5. Verify Tailscale: if `/var/lib/tailscale` was restored, check
    `tailscale status`; otherwise join with `sudo tailscale up --ssh=false
    --operator=smores` and update the tailnet policy for the new address. Keep
    the laptop hostname `smorespro`. Verify the Noctalia Tailnet widget can use
    the operator grant.
-5. Verify Warpgate/Warpgate root target: if SSH host keys were restored, the
-   existing known-host entry still matches; otherwise update Warpgate's
-   `smorespro` target and test the root shell. Verify sudo and polkit ask for
-   one YubiKey touch, login asks for PIN+touch, and all three keys work.
-6. Verify Syncthing device identity and pairing (GUI `http://127.0.0.1:8384`
+6. Verify Warpgate root target: if SSH host keys were restored, the existing
+   known-host entry still matches; otherwise update Warpgate's `smorespro`
+   target and test the root shell. Verify sudo and polkit ask for one YubiKey
+   touch, login asks for PIN+touch, and all three keys work.
+7. Verify Syncthing device identity and pairing (GUI `http://127.0.0.1:8384`
    on loopback), with peers paused until the device ID matches; verify the
    Stremio service is active and loopback-only on 11470/12470; check audio,
    Bluetooth, Wi-Fi, fingerprint, suspend, zram and the docked DisplayPort
    probing and Umbriel/Noctalia behavior.
-7. **Comin last:** the `deploy` module enables comin from first boot, and it
+8. **Comin last:** the `deploy` module enables comin from first boot, and it
    no-ops while `origin/main` remains at the installed commit. Keep `main`
    frozen while verifying the cutover (or `sudo systemctl stop comin` and
    start it explicitly at the end). Enable `main-protection` before letting it
    follow `main`; confirm `comin status --json` and a first deployment/rollback
    only after the rest works.
-8. Remove the temporary backup copy of secrets/app data from the independent
-   disk (or keep it in the documented offline home/config backup with the
-   accepted no-full-disk-image risk).
+9. Keep the cutover archive and existing backups on offline encrypted media;
+   remove any plaintext staging copy from `/tmp` and the laptop.
 
 ## Rollback and way back
 
@@ -257,6 +348,6 @@ enrollment state and whether `/var/lib/tailscale` exists. Do not print
   comin --no-reexec` from a working boot, or the older generation if using the
   normal system profile. The hidden boot menu means a non-booting disk needs
   the live USB.
-- Way back to the old system: restore `/var/home/smores` and configs from the
-  independent backup and reinstall the old Fedora CoreOS image from the old
+- Way back to the old system: restore the text/OpenCode cutover archive and the
+  existing backups, then reinstall the old Fedora CoreOS image from the old
   `smores56/homelab` repo. No full laptop disk image was kept by decision.
