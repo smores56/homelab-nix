@@ -42,42 +42,37 @@ let
     meshHost
   ];
 
-  bootstrapConfig = ''
-    bd config set events-journal true
-    bd config set types.custom "${customTypes}"
-  '';
-
-  bootstrapScript =
+  bootstrapScriptText =
     pkgs:
-    pkgs.writeShellScript "sdlc-beads-bootstrap" ''
+    ''
       set -eu
       export HOME=${stateDir}
+      export BEADS_DIR=${workspaceDir}/.beads
       mkdir -p ${workspaceDir}
-      if [ ! -f ${workspaceDir}/.beads/metadata.json ]; then
-        for _ in $(seq 1 60); do
-          if (exec 3<>/dev/tcp/127.0.0.1/3307) 2>/dev/null; then
-            break
-          fi
-          sleep 1
-        done
-        (exec 3<>/dev/tcp/127.0.0.1/3307) 2>/dev/null
-        cd ${workspaceDir}
-        ${packageFor pkgs}/bin/bd init \
-          --server \
-          --server-host 127.0.0.1 \
-          --server-port 3307 \
-          --server-user root \
-          --prefix sdlc \
-          --database sdlc \
-          --non-interactive \
-          --skip-agents \
-          --skip-hooks \
-          --init-if-missing
-      fi
+      for _ in $(seq 1 60); do
+        if (exec 3<>/dev/tcp/127.0.0.1/3307) 2>/dev/null; then
+          break
+        fi
+        sleep 1
+      done
+      (exec 3<>/dev/tcp/127.0.0.1/3307) 2>/dev/null
       cd ${workspaceDir}
+      ${packageFor pkgs}/bin/bd init \
+        --server \
+        --server-host 127.0.0.1 \
+        --server-port 3307 \
+        --server-user root \
+        --prefix sdlc \
+        --database sdlc \
+        --non-interactive \
+        --skip-agents \
+        --skip-hooks \
+        --init-if-missing
       ${packageFor pkgs}/bin/bd config set events-journal true
       ${packageFor pkgs}/bin/bd config set types.custom "${customTypes}"
     '';
+
+  bootstrapScript = pkgs: pkgs.writeShellScript "sdlc-beads-bootstrap" (bootstrapScriptText pkgs);
 
   serveScript =
     pkgs:
@@ -173,6 +168,7 @@ let
         unitConfig.RequiresMountsFor = [ stateDir ];
         environment = {
           HOME = stateDir;
+          BEADS_DIR = "${workspaceDir}/.beads";
         };
         serviceConfig = {
           Type = "simple";
@@ -408,9 +404,12 @@ in
         (check (doltSvc.serviceConfig.ReadWritePaths == [ stateDir ]) "dolt ReadWritePaths")
         (check (doltSvc.serviceConfig.ProtectSystem == "strict" && doltSvc.serviceConfig.NoNewPrivileges == true) "dolt hardening")
         (check (bootstrapSvc.serviceConfig.Type == "oneshot" && bootstrapSvc.requires == [ "dolt-sdlc.service" ]) "bootstrap ordering")
-        (check (lib.hasInfix "events-journal" bootstrapConfig) "events journal enabled")
-        (check (lib.hasInfix "types.custom" bootstrapConfig) "custom types configured")
-        (check (lib.hasInfix customTypes bootstrapConfig) "custom type list")
+        (check (lib.hasInfix "BEADS_DIR=${workspaceDir}/.beads" (bootstrapScriptText pkgs)) "bootstrap BEADS_DIR")
+        (check (lib.hasInfix "bd init" (bootstrapScriptText pkgs)) "bootstrap init call")
+        (check (lib.hasInfix "events-journal" (bootstrapScriptText pkgs)) "events journal enabled")
+        (check (lib.hasInfix "types.custom" (bootstrapScriptText pkgs)) "custom types configured")
+        (check (lib.hasInfix customTypes (bootstrapScriptText pkgs)) "custom type list")
+        (check (serveSvc.environment.BEADS_DIR or null == "${workspaceDir}/.beads") "serve BEADS_DIR")
         (check (serveSvc.serviceConfig.User == serviceUser && serveSvc.serviceConfig.Group == serviceUser) "serve service user/group")
         (check (serveSvc.serviceConfig.ImportCredential == [ "BEADS_AUTH_TOKEN" ]) "serve credential")
         (check (serveSvc.serviceConfig.ReadWritePaths == [ stateDir ]) "serve ReadWritePaths")

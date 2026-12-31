@@ -5,7 +5,7 @@
 - Web search uses the `agent-tools` MCP server (`@GATEWAY_MCP_URL@`) `search` tool. The other TinyFish tools are denied.
 - Start from the problem, not a solution; a suspected approach is context, not the goal
 - Classify every request aloud — quick fix, investigation (read-only), or feature — and act. A feature is a bead in the estate graph and runs research → brainstorm → [grill] → plan → human approval → build → review & fix; quick fixes skip the funnel
-- Resuming: work state lives in the central estate beads graph; read the relevant design, feature, claim and task beads with `bd show`, `bd list` and `bd ready --claim --json`; never resume from conversation memory
+- Resuming: work state lives in the central estate beads graph; read the relevant design, feature, claim and task beads with `bd show`, `bd list` and `bd ready --json`; claim only approved tasks and never resume from conversation memory
 - `bd` is installed and connected to the shared estate HTTP workspace; the `sdlc` skill describes the graph workflow. Never create a repo-local `.beads` database or run `bd init`
 - Worktrees live inside the repo at `<repo>/.worktrees/<slug>`, never beside or nested; after `git fetch`, create one with `wt switch --create <slug> --base origin/main`, list with `wt list`, and clean up after landing with `wt remove <slug>`. OpenCode starts a fresh shell for each shell-tool call: `wt switch` changes directory only within that call, so pass the worktree path as `workdir` or chain commands with `&&`
 - Worktrunk's generated user-level `post-start` hook copies gitignored local files (`.env*`, `.direnv/`) into new worktrees only when the repo commits a `.worktreeinclude`; homelab-nix carries one, and project `.config/wt.toml` hooks are not added

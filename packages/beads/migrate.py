@@ -4,7 +4,9 @@
 The script reads a checkout of the old state repo (Markdown with `+++` TOML
 frontmatter) and writes nodes, dependency edges, comments and legacy metadata
 through `bd` into the estate HTTP client workspace. It never creates a local
-Dolt database and refuses to write over a non-empty estate database.
+Dolt database, refuses unrelated existing state, and resumes an interrupted
+import of the same legacy source tree without duplicating beads, edges,
+comments or closes.
 
 Principles are intentionally not imported as beads; the SDLC skill carries
 their guidance. Claim check specs and principle pins are dropped. The server
@@ -82,15 +84,27 @@ class CommentSpec:
 
 @dataclass(frozen=True)
 class MigrationPlan:
+    source_repo: str
     beads: tuple[BeadSpec, ...]
     edges: tuple[EdgeSpec, ...]
     comments: tuple[CommentSpec, ...]
     principles_skipped: int
 
 
-def parse_frontmatter(path: Path) -> tuple[dict[str, Any], str]:
+def resolve_inside_root(root: Path, path: Path) -> Path:
+    """Return the resolved path, rejecting symlinks that escape the checkout."""
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise MigrationError(f"{path}: cannot resolve path: {exc}") from exc
+    if not resolved.is_relative_to(root):
+        raise MigrationError(f"{path}: resolves outside state root {root}")
+    return resolved
+
+
+def parse_frontmatter(root: Path, path: Path) -> tuple[dict[str, Any], str]:
     """Return (frontmatter dict, body) for a `+++` fenced Markdown node."""
-    text = path.read_text(encoding="utf-8")
+    text = resolve_inside_root(root, path).read_text(encoding="utf-8")
     lines = text.splitlines()
     if lines and lines[0].strip() == "+++":
         for index in range(1, len(lines)):
@@ -108,11 +122,11 @@ def parse_frontmatter(path: Path) -> tuple[dict[str, Any], str]:
     return {}, text.strip("\n")
 
 
-def read_state(path: Path) -> dict[str, Any]:
-    if not path.is_file():
+def read_state(root: Path, path: Path) -> dict[str, Any]:
+    if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(resolve_inside_root(root, path).read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise MigrationError(f"{path}: invalid JSON: {exc}") from exc
     if not isinstance(data, dict):
@@ -255,11 +269,11 @@ def build_plan(root: Path, source_repo: str = DEFAULT_SOURCE_REPO) -> MigrationP
         if not design_path.is_file():
             continue
         slug = design_dir.name
-        frontmatter, body = parse_frontmatter(design_path)
+        frontmatter, body = parse_frontmatter(root, design_path)
         title = require_title(frontmatter, design_path)
         scope = frontmatter.get("scope", [])
         repos = scope_repos(scope)
-        state = read_state(design_dir / "state.json")
+        state = read_state(root, design_dir / "state.json")
         raw_status = frontmatter.get("state") or state.get("status") or "current"
         if not isinstance(raw_status, str):
             raise MigrationError(f"{design_path}: state must be a string")
@@ -335,9 +349,9 @@ def build_plan(root: Path, source_repo: str = DEFAULT_SOURCE_REPO) -> MigrationP
                     continue
                 decision_slug = decision_dir.name
                 decision_key = f"decision:{decision_slug}"
-                decision_fm, decision_body = parse_frontmatter(decision_path)
+                decision_fm, decision_body = parse_frontmatter(root, decision_path)
                 decision_title = require_title(decision_fm, decision_path)
-                decision_state = read_state(decision_dir / "state.json")
+                decision_state = read_state(root, decision_dir / "state.json")
                 raw = decision_state.get("status") or "accepted"
                 if not isinstance(raw, str):
                     raise MigrationError(f"{decision_path}: status must be a string")
@@ -380,7 +394,7 @@ def build_plan(root: Path, source_repo: str = DEFAULT_SOURCE_REPO) -> MigrationP
             continue
         slug = feature_dir.name
         feature_key = f"feature:{slug}"
-        frontmatter, body = parse_frontmatter(feature_path)
+        frontmatter, body = parse_frontmatter(root, feature_path)
         title = require_title(frontmatter, feature_path)
         targets = frontmatter.get("targets", [])
         if not isinstance(targets, list):
@@ -396,7 +410,7 @@ def build_plan(root: Path, source_repo: str = DEFAULT_SOURCE_REPO) -> MigrationP
             target_keys.append(designs[design_slug]["key"])
             repos.update(designs[design_slug]["repos"])
         feature_repos = tuple(sorted(repos))
-        state = read_state(feature_dir / "state.json")
+        state = read_state(root, feature_dir / "state.json")
         raw_status = state.get("status") or "proposed"
         if not isinstance(raw_status, str):
             raise MigrationError(f"{feature_path}: status must be a string")
@@ -432,7 +446,7 @@ def build_plan(root: Path, source_repo: str = DEFAULT_SOURCE_REPO) -> MigrationP
             if task_key in task_keys:
                 raise MigrationError(f"{task_path}: duplicate task slug {task_slug}")
             task_keys.add(task_key)
-            task_fm, task_body = parse_frontmatter(task_path)
+            task_fm, task_body = parse_frontmatter(root, task_path)
             task_title = require_title(task_fm, task_path)
             verify = task_fm.get("verify", "")
             description = task_body
@@ -440,7 +454,7 @@ def build_plan(root: Path, source_repo: str = DEFAULT_SOURCE_REPO) -> MigrationP
                 description = (
                     f"{description}\n\n## Verify command\n\n{verify.strip()}".strip()
                 )
-            task_state = read_state(task_dir / "state.json")
+            task_state = read_state(root, task_dir / "state.json")
             raw_task_status = task_state.get("status") or "todo"
             if not isinstance(raw_task_status, str):
                 raise MigrationError(f"{task_path}: status must be a string")
@@ -474,7 +488,7 @@ def build_plan(root: Path, source_repo: str = DEFAULT_SOURCE_REPO) -> MigrationP
                 task_blockers.append((task_key, blocker))
 
         for review_path in _review_files(feature_dir):
-            _, review_body = parse_frontmatter(review_path)
+            _, review_body = parse_frontmatter(root, review_path)
             text = review_body if review_body.strip() else review_path.read_text(encoding="utf-8").strip()
             if not text.strip():
                 continue
@@ -491,9 +505,9 @@ def build_plan(root: Path, source_repo: str = DEFAULT_SOURCE_REPO) -> MigrationP
             continue
         slug = idea_dir.name
         idea_key = f"idea:{slug}"
-        frontmatter, body = parse_frontmatter(idea_path)
+        frontmatter, body = parse_frontmatter(root, idea_path)
         title = require_title(frontmatter, idea_path)
-        state = read_state(idea_dir / "state.json")
+        state = read_state(root, idea_dir / "state.json")
         raw_status = state.get("status") or "open"
         if not isinstance(raw_status, str):
             raise MigrationError(f"{idea_path}: status must be a string")
@@ -521,6 +535,7 @@ def build_plan(root: Path, source_repo: str = DEFAULT_SOURCE_REPO) -> MigrationP
     edges.sort(key=lambda edge: (edge.source, edge.target, edge.kind))
     comments.sort(key=lambda comment: comment.path)
     return MigrationPlan(
+        source_repo=source_repo,
         beads=tuple(beads),
         edges=tuple(edges),
         comments=tuple(comments),
@@ -624,21 +639,69 @@ class BdClient:
     def dep_add(self, issue: str, depends_on: str, kind: str) -> None:
         self.run(["dep", "add", issue, depends_on, "--type", kind])
 
+    def dep_edges(self, issues: list[str]) -> set[tuple[str, str, str]]:
+        if not issues:
+            return set()
+        raw = self.run(["dep", "list", *issues, "--json"]).strip()
+        if not raw:
+            return set()
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise MigrationError(f"bd dep list returned invalid JSON: {exc}") from exc
+        if not isinstance(data, list):
+            raise MigrationError("bd dep list returned a non-list")
+        single = issues[0] if len(issues) == 1 else None
+        edges: set[tuple[str, str, str]] = set()
+        for record in data:
+            if not isinstance(record, dict):
+                raise MigrationError("bd dep list returned a non-object record")
+            if {"issue_id", "depends_on_id", "type"} <= record.keys():
+                source = record["issue_id"]
+                target = record["depends_on_id"]
+                kind = record["type"]
+            elif single is not None and {"id", "dependency_type"} <= record.keys():
+                source = single
+                target = record["id"]
+                kind = record["dependency_type"]
+            else:
+                raise MigrationError("bd dep list returned an unexpected dependency record")
+            if not all(isinstance(value, str) and value for value in (source, target, kind)):
+                raise MigrationError("bd dep list returned an incomplete dependency record")
+            edges.add((source, target, kind))
+        return edges
+
     def comment(self, issue: str, text: str) -> None:
         self.run(["comment", issue, "--stdin"], input_text=text)
+
+    def comments(self, issue: str) -> list[str]:
+        raw = self.run(["comments", issue, "--json"]).strip()
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise MigrationError(f"bd comments returned invalid JSON: {exc}") from exc
+        if not isinstance(data, list):
+            raise MigrationError("bd comments returned a non-list")
+        texts: list[str] = []
+        for record in data:
+            if not isinstance(record, dict) or not isinstance(record.get("text"), str):
+                raise MigrationError("bd comments returned a malformed comment")
+            texts.append(record["text"])
+        return texts
 
     def close(self, issue: str, reason: str) -> None:
         self.run(["close", issue, "--reason", reason, "--force"])
 
 
-def ensure_workspace_config(client: BdClient) -> None:
+def validate_workspace(client: BdClient) -> None:
     context = client.context()
     backend = context.get("backend")
     if backend != "http":
         raise MigrationError(
             f"workspace must be the estate HTTP client workspace (backend={backend!r})"
         )
-    client.config_set("types.custom", CUSTOM_TYPES)
     where = client.where()
     match = re.search(r"^\s*prefix:\s*(\S+)\s*$", where, re.MULTILINE)
     prefix = match.group(1) if match else None
@@ -648,21 +711,51 @@ def ensure_workspace_config(client: BdClient) -> None:
         )
 
 
-def execute_plan(plan: MigrationPlan, client: BdClient) -> dict[str, str]:
-    existing = client.list_all()
-    if existing:
-        raise MigrationError(
-            f"estate database is not empty ({len(existing)} beads); refusing to import over existing state"
-        )
-    ensure_workspace_config(client)
-
+def existing_beads(plan: MigrationPlan, existing: list[Any]) -> tuple[dict[str, str], dict[str, str]]:
+    """Map an interrupted import's existing beads back to legacy ids/statuses."""
+    plan_keys = {bead.key for bead in plan.beads}
     id_map: dict[str, str] = {}
+    status_by_key: dict[str, str] = {}
+    for issue in existing:
+        metadata = issue.get("metadata") if isinstance(issue, dict) else None
+        legacy_id = metadata.get("legacy_id") if isinstance(metadata, dict) else None
+        source_repo = metadata.get("source_repo") if isinstance(metadata, dict) else None
+        issue_id = issue.get("id") if isinstance(issue, dict) else None
+        if (
+            not isinstance(issue_id, str)
+            or not issue_id
+            or not isinstance(legacy_id, str)
+            or legacy_id not in plan_keys
+            or source_repo != plan.source_repo
+        ):
+            raise MigrationError(
+                f"estate database is not empty ({len(existing)} beads); "
+                "refusing to import over unrelated existing state"
+            )
+        if legacy_id in id_map:
+            raise MigrationError(f"estate database has duplicate legacy id {legacy_id}")
+        id_map[legacy_id] = issue_id
+        status = issue.get("status")
+        if isinstance(status, str):
+            status_by_key[legacy_id] = status
+    return id_map, status_by_key
+
+
+def execute_plan(plan: MigrationPlan, client: BdClient) -> dict[str, str]:
+    validate_workspace(client)
+    existing = client.list_all()
+    id_map, status_by_key = existing_beads(plan, existing)
+    client.config_set("types.custom", CUSTOM_TYPES)
+
     for bead in plan.beads:
+        if bead.key in id_map:
+            continue
         new_id = client.create(bead)
         if new_id in id_map.values():
             raise MigrationError(f"bd create returned duplicate id {new_id}")
         id_map[bead.key] = new_id
 
+    existing_edges = client.dep_edges(list(id_map.values()))
     for edge in plan.edges:
         try:
             source = id_map[edge.source]
@@ -672,17 +765,29 @@ def execute_plan(plan: MigrationPlan, client: BdClient) -> dict[str, str]:
             target = id_map[edge.target]
         except KeyError as exc:
             raise MigrationError(f"unknown edge target {edge.target}") from exc
+        key = (source, target, edge.kind)
+        if key in existing_edges:
+            continue
         client.dep_add(source, target, edge.kind)
+        existing_edges.add(key)
 
+    comments_by_feature: dict[str, list[CommentSpec]] = {}
     for comment in plan.comments:
+        comments_by_feature.setdefault(comment.feature, []).append(comment)
+    for feature_key, comments in comments_by_feature.items():
         try:
-            feature_id = id_map[comment.feature]
+            feature_id = id_map[feature_key]
         except KeyError as exc:
-            raise MigrationError(f"unknown comment feature {comment.feature}") from exc
-        client.comment(feature_id, comment.text)
+            raise MigrationError(f"unknown comment feature {feature_key}") from exc
+        existing_texts = Counter(client.comments(feature_id))
+        for comment in comments:
+            if existing_texts[comment.text] > 0:
+                existing_texts[comment.text] -= 1
+                continue
+            client.comment(feature_id, comment.text)
 
     for bead in reversed(plan.beads):
-        if bead.status == "closed":
+        if bead.status == "closed" and status_by_key.get(bead.key) != "closed":
             client.close(id_map[bead.key], bead.close_reason or "legacy closed")
 
     return id_map

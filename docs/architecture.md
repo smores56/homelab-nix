@@ -125,6 +125,11 @@ per-machine `ai-sdlc-state` checkouts and the retired `sdlc` CLI.
   Caddy vhost and no guest egress. The shared bearer token is SOPS-encrypted in
   `secrets/{smortress,smorespro,smoresnet}/sdlc.yaml` (key
   `beads-auth-token`) and never enters the Nix store.
+- **Trust boundary.** Bearer tokens are full-access and every client shares
+  one token value; revoking one compromised consumer requires rotating it in
+  all three host secret files and restarting the server and clients. Host
+  access is HTTPS over the tailnet; guest-to-service traffic is plaintext HTTP
+  confined to the isolated host-local guest mesh.
 - **Client access.** Home Manager installs `bd` on all three hosts with a
   shared HTTP-backend workspace at `~/.config/beads/estate/.beads`,
   `BEADS_DIR` pointing there, and `BEADS_HTTP_TOKEN_COMMAND` reading

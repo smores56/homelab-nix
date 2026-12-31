@@ -159,8 +159,18 @@ Principle prose must not become a bead.
 
 
 class FakeClient:
-    def __init__(self, *, existing: list[object] | None = None, backend: str = "http", prefix: str = "sdlc"):
+    def __init__(
+        self,
+        *,
+        existing: list[object] | None = None,
+        existing_edges: set[tuple[str, str, str]] | None = None,
+        existing_comments: dict[str, list[str]] | None = None,
+        backend: str = "http",
+        prefix: str = "sdlc",
+    ):
         self.existing = existing or []
+        self.existing_edges = existing_edges or set()
+        self.existing_comments = existing_comments or {}
         self.backend = backend
         self.prefix = prefix
         self.calls: list[tuple[object, ...]] = []
@@ -189,8 +199,16 @@ class FakeClient:
     def dep_add(self, issue: str, depends_on: str, kind: str) -> None:
         self.calls.append(("dep_add", issue, depends_on, kind))
 
+    def dep_edges(self, issues: list[str]) -> set[tuple[str, str, str]]:
+        self.calls.append(("dep_edges", tuple(issues)))
+        return set(self.existing_edges)
+
     def comment(self, issue: str, text: str) -> None:
         self.calls.append(("comment", issue, text))
+
+    def comments(self, issue: str) -> list[str]:
+        self.calls.append(("comments", issue))
+        return list(self.existing_comments.get(issue, []))
 
     def close(self, issue: str, reason: str) -> None:
         self.calls.append(("close", issue, reason))
@@ -400,10 +418,10 @@ class MigrationExecutionTest(unittest.TestCase):
         id_map = migrate.execute_plan(self.plan, client)
 
         self.assertEqual(set(id_map), {bead.key for bead in self.plan.beads})
-        self.assertEqual(client.calls[0], ("list_all",))
-        self.assertEqual(client.calls[1], ("context",))
-        self.assertEqual(client.calls[2], ("config_set", "types.custom", "design,claim,idea"))
-        self.assertEqual(client.calls[3], ("where",))
+        self.assertEqual(client.calls[0], ("context",))
+        self.assertEqual(client.calls[1], ("where",))
+        self.assertEqual(client.calls[2], ("list_all",))
+        self.assertEqual(client.calls[3], ("config_set", "types.custom", "design,claim,idea"))
 
         creates = [call for call in client.calls if call[0] == "create"]
         self.assertEqual([call[1].key for call in creates], [bead.key for bead in self.plan.beads])
@@ -433,18 +451,133 @@ class MigrationExecutionTest(unittest.TestCase):
         client = FakeClient(existing=[{"id": "sdlc-existing"}])
         with self.assertRaisesRegex(migrate.MigrationError, "not empty"):
             migrate.execute_plan(self.plan, client)
-        self.assertEqual(client.calls, [("list_all",)])
+        self.assertEqual(
+            client.calls,
+            [("context",), ("where",), ("list_all",)],
+        )
+
+    def test_resume_skips_existing_beads_edges_comments_and_closes(self) -> None:
+        existing = [
+            {
+                "id": "sdlc-old-design",
+                "status": "open",
+                "metadata": {
+                    "legacy_id": "design:resilience",
+                    "source_repo": "smores56/ai-sdlc-state",
+                },
+            },
+            {
+                "id": "sdlc-old-claim",
+                "status": "open",
+                "metadata": {
+                    "legacy_id": "design:resilience#A1",
+                    "source_repo": "smores56/ai-sdlc-state",
+                },
+            },
+            {
+                "id": "sdlc-old-feature",
+                "status": "closed",
+                "metadata": {
+                    "legacy_id": "feature:service-cutover",
+                    "source_repo": "smores56/ai-sdlc-state",
+                },
+            },
+            {
+                "id": "sdlc-old-wire",
+                "status": "open",
+                "metadata": {
+                    "legacy_id": "task:wire-service",
+                    "source_repo": "smores56/ai-sdlc-state",
+                },
+            },
+            {
+                "id": "sdlc-old-ship",
+                "status": "closed",
+                "metadata": {
+                    "legacy_id": "task:ship-service",
+                    "source_repo": "smores56/ai-sdlc-state",
+                },
+            },
+        ]
+        existing_edges = {
+            ("sdlc-old-claim", "sdlc-old-design", "parent-child"),
+            ("sdlc-old-wire", "sdlc-old-feature", "parent-child"),
+        }
+        existing_comments = {
+            "sdlc-old-feature": ["# Review record\n\nApproved after tests."],
+        }
+        client = FakeClient(
+            existing=existing,
+            existing_edges=existing_edges,
+            existing_comments=existing_comments,
+        )
+        id_map = migrate.execute_plan(self.plan, client)
+
+        existing_keys = {
+            "design:resilience",
+            "design:resilience#A1",
+            "feature:service-cutover",
+            "task:wire-service",
+            "task:ship-service",
+        }
+        creates = [call[1].key for call in client.calls if call[0] == "create"]
+        self.assertEqual(creates, [bead.key for bead in self.plan.beads if bead.key not in existing_keys])
+        self.assertEqual(id_map["design:resilience"], "sdlc-old-design")
+        self.assertEqual(id_map["task:ship-service"], "sdlc-old-ship")
+        self.assertEqual(client.calls[2], ("list_all",))
+
+        dep_calls = {(call[1], call[2], call[3]) for call in client.calls if call[0] == "dep_add"}
+        self.assertNotIn(("sdlc-old-claim", "sdlc-old-design", "parent-child"), dep_calls)
+        self.assertNotIn(("sdlc-old-wire", "sdlc-old-feature", "parent-child"), dep_calls)
+        self.assertEqual(len(dep_calls), len(self.plan.edges) - len(existing_edges))
+
+        self.assertFalse([call for call in client.calls if call[0] == "comment"])
+        comment_queries = [call for call in client.calls if call[0] == "comments"]
+        self.assertEqual(comment_queries, [("comments", "sdlc-old-feature")])
+
+        closes = {(call[1], call[2]) for call in client.calls if call[0] == "close"}
+        self.assertNotIn(("sdlc-old-feature", "done"), closes)
+        self.assertNotIn(("sdlc-old-ship", "done"), closes)
+        self.assertEqual(
+            closes,
+            {
+                (id_map["task:drop-service"], "abandoned"),
+            },
+        )
 
     def test_workspace_guards_backend_and_prefix(self) -> None:
         client = FakeClient(backend="dolt")
         with self.assertRaisesRegex(migrate.MigrationError, "HTTP client workspace"):
             migrate.execute_plan(self.plan, client)
         self.assertNotIn("create", [call[0] for call in client.calls])
+        self.assertNotIn("config_set", [call[0] for call in client.calls])
 
         client = FakeClient(prefix="other")
         with self.assertRaisesRegex(migrate.MigrationError, "prefix"):
             migrate.execute_plan(self.plan, client)
         self.assertNotIn("create", [call[0] for call in client.calls])
+        self.assertNotIn("config_set", [call[0] for call in client.calls])
+        self.assertNotIn("list_all", [call[0] for call in client.calls])
+
+    def test_symlinks_escaping_state_root_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "state"
+            write_fixture(root)
+            outside = base / "secret.txt"
+            outside.write_text("do-not-import", encoding="utf-8")
+
+            review_link = root / "features/service-cutover/reviews/link.md"
+            review_link.symlink_to(outside)
+            with self.assertRaisesRegex(migrate.MigrationError, "resolves outside state root"):
+                migrate.build_plan(root)
+            review_link.unlink()
+
+            state_path = root / "features/service-cutover/tasks/wire-service/state.json"
+            state_path.unlink()
+            state_path.symlink_to(outside)
+            with self.assertRaisesRegex(migrate.MigrationError, "resolves outside state root"):
+                migrate.build_plan(root)
 
     def test_dangling_target_is_an_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -484,6 +617,10 @@ elif args[:1] == ["context"]:
     print(json.dumps({{"backend": "http"}}))
 elif args[:1] == ["where"]:
     print("prefix: sdlc")
+elif args[:2] == ["dep", "list"]:
+    print(json.dumps([{{"issue_id": "sdlc-a", "depends_on_id": "sdlc-b", "type": "parent-child"}}]))
+elif args[:1] == ["comments"]:
+    print(json.dumps([{{"text": "Existing comment"}}]))
 else:
     print("ok")
 """,
@@ -509,6 +646,11 @@ else:
                 )
                 self.assertEqual(client.create(spec), "sdlc-created")
                 client.dep_add("sdlc-a", "sdlc-b", "parent-child")
+                self.assertEqual(
+                    client.dep_edges(["sdlc-a", "sdlc-b"]),
+                    {("sdlc-a", "sdlc-b", "parent-child")},
+                )
+                self.assertEqual(client.comments("sdlc-a"), ["Existing comment"])
                 client.comment("sdlc-a", "Review body")
                 client.close("sdlc-a", "done")
             finally:
@@ -534,6 +676,10 @@ else:
                 dep["args"],
                 ["dep", "add", "sdlc-a", "sdlc-b", "--type", "parent-child"],
             )
+            dep_list = next(record for record in records if record["args"][:2] == ["dep", "list"])
+            self.assertEqual(dep_list["args"], ["dep", "list", "sdlc-a", "sdlc-b", "--json"])
+            comments_query = next(record for record in records if record["args"][:1] == ["comments"])
+            self.assertEqual(comments_query["args"], ["comments", "sdlc-a", "--json"])
             comment = next(record for record in records if record["args"][:1] == ["comment"])
             self.assertEqual(comment["args"], ["comment", "sdlc-a", "--stdin"])
             self.assertEqual(comment["stdin"], "Review body")
