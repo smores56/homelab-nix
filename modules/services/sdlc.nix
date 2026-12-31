@@ -223,6 +223,7 @@ let
         target = "http://${address}:${toString port}";
       }
     ];
+    systemd.services."microvm@sdlc".wants = [ "install-microvm-sdlc.service" ];
   };
 
   sdlcClientModule =
@@ -419,6 +420,9 @@ in
         (check (lib.elem "--allowed-host" serveArgs && lib.elem endpoint serveArgs) "serve allowed host")
         (check (lib.elem meshHost serveArgs) "serve mesh host allowed")
         (check (lib.elem "127.0.0.1" doltArgs) "dolt service args")
+        (check
+          (lib.elem "install-microvm-sdlc.service" (hostCfg.systemd.services."microvm@sdlc".wants or [ ]))
+          "host sdlc runner install ordering")
       ];
       failed = builtins.filter (c: !c.ok) namedChecks;
     in
