@@ -1,15 +1,321 @@
-{ ... }:
+# Central beads estate state service.
+#
+# The sdlc microVM guest owns the Dolt SQL server and bd serve for the single
+# estate database. State lives on the host under /var/lib/state/sdlc, mounted
+# read-write only into this guest, and is backed up by restic. The HTTP API is
+# exposed on the tailnet through svc:sdlc with a SOPS-managed bearer token.
+{ inputs, lib, ... }:
+let
+  address = "10.0.0.9";
+  port = 49380;
+  endpoint = "sdlc.stonecat-jazz.ts.net";
+  stateDir = "/var/lib/state/sdlc";
+  workspaceDir = "${stateDir}/workspace";
+  doltDataDir = "${stateDir}/dolt";
+  serviceUser = "sdlc";
+  serviceUid = 1000;
+
+  customTypes = "design,claim,idea";
+
+  packageFor = pkgs: pkgs.callPackage ../../packages/beads/package.nix { };
+  doltFor = pkgs: pkgs.callPackage ../../packages/dolt/package.nix { };
+
+  doltArgs = [
+    "sql-server"
+    "--data-dir"
+    doltDataDir
+    "--host"
+    "127.0.0.1"
+    "--port"
+    "3307"
+  ];
+
+  serveArgs = [
+    "serve"
+    "--addr"
+    "0.0.0.0:${toString port}"
+    "--allow-non-loopback"
+    "--allowed-host"
+    endpoint
+  ];
+
+  bootstrapConfig = ''
+    bd config set events-journal true
+    bd config set types.custom "${customTypes}"
+  '';
+
+  bootstrapScript =
+    pkgs:
+    pkgs.writeShellScript "sdlc-beads-bootstrap" ''
+      set -eu
+      export HOME=${stateDir}
+      mkdir -p ${workspaceDir}
+      if [ ! -f ${workspaceDir}/.beads/metadata.json ]; then
+        for _ in $(seq 1 60); do
+          if (exec 3<>/dev/tcp/127.0.0.1/3307) 2>/dev/null; then
+            break
+          fi
+          sleep 1
+        done
+        (exec 3<>/dev/tcp/127.0.0.1/3307) 2>/dev/null
+        cd ${workspaceDir}
+        ${packageFor pkgs}/bin/bd init \
+          --server \
+          --server-host 127.0.0.1 \
+          --server-port 3307 \
+          --server-user root \
+          --prefix sdlc \
+          --database sdlc \
+          --non-interactive \
+          --skip-agents \
+          --skip-hooks \
+          --init-if-missing
+      fi
+      cd ${workspaceDir}
+      ${packageFor pkgs}/bin/bd config set events-journal true
+      ${packageFor pkgs}/bin/bd config set types.custom "${customTypes}"
+    '';
+
+  serveScript =
+    pkgs:
+    pkgs.writeShellScript "sdlc-bd-serve" ''
+      exec ${packageFor pkgs}/bin/bd ${lib.escapeShellArgs serveArgs} --auth-token-file "''${CREDENTIALS_DIRECTORY}/BEADS_AUTH_TOKEN"
+    '';
+
+  guestModule =
+    { pkgs, ... }:
+    {
+      microvm.shares = [
+        {
+          proto = "virtiofs";
+          tag = "state";
+          source = stateDir;
+          mountPoint = stateDir;
+        }
+      ];
+
+      systemd.tmpfiles.rules = [
+        "d ${stateDir} 0750 ${serviceUser} ${serviceUser} -"
+        "d ${workspaceDir} 0750 ${serviceUser} ${serviceUser} -"
+        "d ${doltDataDir} 0750 ${serviceUser} ${serviceUser} -"
+      ];
+
+      systemd.services.dolt-sdlc = {
+        description = "Dolt SQL server for the sdlc estate beads database";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "network-online.target" ];
+        wants = [ "network-online.target" ];
+        unitConfig.RequiresMountsFor = [ stateDir ];
+        environment = {
+          HOME = stateDir;
+        };
+        serviceConfig = {
+          Type = "simple";
+          User = serviceUser;
+          Group = serviceUser;
+          WorkingDirectory = stateDir;
+          ExecStart = lib.escapeShellArgs ([ "${doltFor pkgs}/bin/dolt" ] ++ doltArgs);
+          Restart = "on-failure";
+          RestartSec = "5s";
+          UMask = "0027";
+          NoNewPrivileges = true;
+          PrivateTmp = true;
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          ProtectKernelTunables = true;
+          ProtectKernelModules = true;
+          ProtectControlGroups = true;
+          ProtectClock = true;
+          ProtectHostname = true;
+          LockPersonality = true;
+          RestrictRealtime = true;
+          RestrictSUIDSGID = true;
+          ReadWritePaths = [ stateDir ];
+        };
+      };
+
+      systemd.services.sdlc-beads-bootstrap = {
+        description = "Initialize the estate beads workspace in the sdlc guest";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "dolt-sdlc.service" ];
+        requires = [ "dolt-sdlc.service" ];
+        unitConfig.RequiresMountsFor = [ stateDir ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          User = serviceUser;
+          Group = serviceUser;
+          WorkingDirectory = workspaceDir;
+          ExecStart = bootstrapScript pkgs;
+          UMask = "0027";
+          NoNewPrivileges = true;
+          PrivateTmp = true;
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          ReadWritePaths = [ stateDir ];
+        };
+      };
+
+      systemd.services.sdlc-bd-serve = {
+        description = "Beads HTTP API for the sdlc estate graph";
+        wantedBy = [ "multi-user.target" ];
+        after = [
+          "dolt-sdlc.service"
+          "sdlc-beads-bootstrap.service"
+        ];
+        requires = [
+          "dolt-sdlc.service"
+          "sdlc-beads-bootstrap.service"
+        ];
+        unitConfig.RequiresMountsFor = [ stateDir ];
+        environment = {
+          HOME = stateDir;
+        };
+        serviceConfig = {
+          Type = "simple";
+          User = serviceUser;
+          Group = serviceUser;
+          WorkingDirectory = workspaceDir;
+          ImportCredential = [ "BEADS_AUTH_TOKEN" ];
+          ExecStart = serveScript pkgs;
+          Restart = "on-failure";
+          RestartSec = "5s";
+          UMask = "0027";
+          NoNewPrivileges = true;
+          PrivateTmp = true;
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          ProtectKernelTunables = true;
+          ProtectKernelModules = true;
+          ProtectControlGroups = true;
+          ProtectClock = true;
+          ProtectHostname = true;
+          LockPersonality = true;
+          RestrictRealtime = true;
+          RestrictSUIDSGID = true;
+          RestrictAddressFamilies = [
+            "AF_INET"
+            "AF_INET6"
+            "AF_UNIX"
+          ];
+          SystemCallArchitectures = "native";
+          CapabilityBoundingSet = "";
+          AmbientCapabilities = "";
+          ReadWritePaths = [ stateDir ];
+        };
+      };
+    };
+
+  hostModule = {
+    homelab.storage.stateDirs = [
+      {
+        path = stateDir;
+        mode = "0750";
+        user = toString serviceUid;
+        group = toString serviceUid;
+      }
+    ];
+    homelab.backups.jobs.sdlc = {
+      sources = [ "/state/sdlc" ];
+    };
+    homelab.tailscaleServe.routes = [
+      {
+        service = "svc:sdlc";
+        target = "http://${address}:${toString port}";
+      }
+    ];
+  };
+in
 {
+  guests.sdlc = {
+    inherit address port hostModule;
+    uid = serviceUid;
+    gid = serviceUid;
+    mem = 1024;
+    module = guestModule;
+    credentials.auth-token = {
+      credential = "BEADS_AUTH_TOKEN";
+      sopsFile = ../../secrets/smortress/sdlc.yaml;
+      key = "beads-auth-token";
+      format = "yaml";
+    };
+  };
+
   perSystem =
     { pkgs, ... }:
     let
-      beads = pkgs.callPackage ../../packages/beads/package.nix { };
-      dolt = pkgs.callPackage ../../packages/dolt/package.nix { };
+      beads = packageFor pkgs;
+      dolt = doltFor pkgs;
+      guestCfg = inputs.self.nixosConfigurations.sdlc.config;
+      hostCfg = inputs.self.nixosConfigurations.smortress.config;
+      credentialFiles = lib.attrByPath [ "microvm" "credentialFiles" ] { } guestCfg;
+      hostSecret = hostCfg.sops.secrets."sdlc-auth-token" or null;
+      serveSvc = guestCfg.systemd.services.sdlc-bd-serve;
+      doltSvc = guestCfg.systemd.services.dolt-sdlc;
+      bootstrapSvc = guestCfg.systemd.services.sdlc-beads-bootstrap;
+      expectedShare = {
+        proto = "virtiofs";
+        tag = "state";
+        source = stateDir;
+        mountPoint = stateDir;
+        readOnly = false;
+      };
+      shares = map (s: {
+        inherit (s) proto tag source mountPoint;
+        readOnly = s.readOnly or false;
+      }) guestCfg.microvm.shares;
+      hostSecretOk =
+        hostSecret != null
+        && hostSecret.key == "beads-auth-token"
+        && hostSecret.format == "yaml"
+        && hostSecret.owner == "microvm"
+        && hostSecret.mode == "0400"
+        && hostSecret.restartUnits == [ "microvm@sdlc.service" ]
+        && lib.hasSuffix "secrets/smortress/sdlc.yaml" (toString hostSecret.sopsFile);
+      check = ok: msg: { inherit ok msg; };
+      namedChecks = [
+        (check (guestCfg.networking.hostName == "sdlc") "guest hostname")
+        (check (builtins.elem port guestCfg.networking.firewall.allowedTCPPorts) "guest firewall port")
+        (check (builtins.filter (a: !a.assertion) guestCfg.assertions == [ ]) "guest assertions")
+        (check (shares == [ expectedShare ]) "guest state share")
+        (check (credentialFiles.BEADS_AUTH_TOKEN or null == "/run/secrets/sdlc-auth-token") "guest credential file mapping")
+        (check hostSecretOk "host SOPS auth token secret")
+        (check
+          (lib.elem "d /var/lib/state/sdlc 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules)
+          "host state dir tmpfiles rule")
+        (check (hostCfg.services.restic.backups.sdlc-r2.paths == [ "/state/sdlc" ]) "restic sdlc backup sources")
+        (check
+          (lib.any (r: r.service == "svc:sdlc" && r.target == "http://${address}:${toString port}") hostCfg.homelab.tailscaleServe.routes)
+          "Tailscale Serve route")
+        (check (!(lib.elem "sdlc" (hostCfg.homelab.guestNetwork.egress or [ ]))) "no guest egress")
+        (check (doltSvc.serviceConfig.User == serviceUser && doltSvc.serviceConfig.Group == serviceUser) "dolt service user/group")
+        (check (lib.hasInfix "--host 127.0.0.1" doltSvc.serviceConfig.ExecStart) "dolt loopback bind")
+        (check (doltSvc.serviceConfig.ReadWritePaths == [ stateDir ]) "dolt ReadWritePaths")
+        (check (doltSvc.serviceConfig.ProtectSystem == "strict" && doltSvc.serviceConfig.NoNewPrivileges == true) "dolt hardening")
+        (check (bootstrapSvc.serviceConfig.Type == "oneshot" && bootstrapSvc.requires == [ "dolt-sdlc.service" ]) "bootstrap ordering")
+        (check (lib.hasInfix "events-journal" bootstrapConfig) "events journal enabled")
+        (check (lib.hasInfix "types.custom" bootstrapConfig) "custom types configured")
+        (check (lib.hasInfix customTypes bootstrapConfig) "custom type list")
+        (check (serveSvc.serviceConfig.User == serviceUser && serveSvc.serviceConfig.Group == serviceUser) "serve service user/group")
+        (check (serveSvc.serviceConfig.ImportCredential == [ "BEADS_AUTH_TOKEN" ]) "serve credential")
+        (check (serveSvc.serviceConfig.ReadWritePaths == [ stateDir ]) "serve ReadWritePaths")
+        (check (serveSvc.serviceConfig.ProtectSystem == "strict" && serveSvc.serviceConfig.NoNewPrivileges == true) "serve hardening")
+        (check (serveSvc.serviceConfig.WorkingDirectory == workspaceDir) "serve workspace")
+        (check (lib.elem "--allow-non-loopback" serveArgs) "serve non-loopback flag")
+        (check (lib.elem "--allowed-host" serveArgs && lib.elem endpoint serveArgs) "serve allowed host")
+        (check (lib.elem "127.0.0.1" doltArgs) "dolt service args")
+      ];
+      failed = builtins.filter (c: !c.ok) namedChecks;
     in
     {
       packages.beads = beads;
       packages.dolt = dolt;
       checks.beads-package = beads;
       checks.dolt-package = dolt;
+      checks.service-sdlc =
+        if failed == [ ] then
+          pkgs.writeText "check-service-sdlc" "ok\n"
+        else
+          throw "service-sdlc check failed: ${lib.concatMapStringsSep "; " (c: c.msg) failed}";
     };
 }
