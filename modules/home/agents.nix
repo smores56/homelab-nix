@@ -8,7 +8,10 @@
 
       opencode = pkgs.writeShellApplication {
         name = "opencode";
-        runtimeInputs = [ pkgs.coreutils ];
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.jq
+        ];
         text = ''
           umask 077
 
@@ -19,9 +22,12 @@
           fi
 
           config=''${XDG_CONFIG_HOME:-$HOME/.config}
+          state=''${XDG_STATE_HOME:-$HOME/.local/state}
+          host=$(uname -n)
           local_url=http://127.0.0.1:49374
           remote_url=''${OPENCODE_REMOTE_URL:-https://agent.stonecat-jazz.ts.net}
-          password_file=$config/opencode/server-password
+          registration=$state/opencode/service.json
+          agent_password_file=$config/opencode/remote-password
 
           # An endpoint the caller names is theirs; do not stack --server on --standalone.
           for arg in "$@"; do
@@ -38,21 +44,34 @@
           esac
 
           url=$local_url
-          if [ "''${OPENCODE_LOCAL:-0}" != 1 ] && [ "''${OPENCODE_REMOTE:-0}" = 1 ] && [ "$(uname -n)" != smortress ]; then
+          if [ "''${OPENCODE_LOCAL:-0}" != 1 ] && [ "''${OPENCODE_REMOTE:-0}" = 1 ] && [ "$host" != smortress ]; then
             url=$remote_url
           fi
 
-          if [ ! -r "$password_file" ]; then
-            printf 'opencode: no coding-server password at %s\n' "$password_file" >&2
-            exit 1
-          fi
-
-          password=$(cat "$password_file")
-          if [ "$url" = "$local_url" ]; then
-            if ! OPENCODE_PASSWORD=$password "$real" --server "$local_url" api server.info >/dev/null 2>&1; then
-              printf 'opencode: the agent server at %s is not answering\n' "$local_url" >&2
+          if [ "$url" = "$local_url" ] && [ "$host" != smortress ]; then
+            # The laptop's local endpoint is OpenCode Desktop's shared service;
+            # its password is generated into the service registration.
+            if [ ! -r "$registration" ]; then
+              printf 'opencode: no local OpenCode service registration at %s\n' "$registration" >&2
               exit 1
             fi
+            password=$(jq -r '.password // ""' "$registration" 2>/dev/null || true)
+            if [ -z "$password" ]; then
+              printf 'opencode: no password in %s\n' "$registration" >&2
+              exit 1
+            fi
+            if ! OPENCODE_PASSWORD=$password "$real" --server "$local_url" api server.info >/dev/null 2>&1; then
+              printf 'opencode: the local OpenCode server at %s is not answering\n' "$local_url" >&2
+              exit 1
+            fi
+          else
+            # The smortress coding guest (and the remote coding server) use the
+            # guest's configured OPENCODE_SERVER_PASSWORD.
+            if [ ! -r "$agent_password_file" ]; then
+              printf 'opencode: no coding-server password at %s\n' "$agent_password_file" >&2
+              exit 1
+            fi
+            password=$(cat "$agent_password_file")
           fi
 
           OPENCODE_PASSWORD=$password
@@ -87,7 +106,7 @@
           if [ "$(uname -n)" = smortress ]; then
             url=http://127.0.0.1:49376
           fi
-          password_file=$config/opencode/server-password
+          password_file=$config/opencode/assistant-password
 
           for arg in "$@"; do
             case $arg in
@@ -102,7 +121,7 @@
           esac
 
           if [ ! -r "$password_file" ]; then
-            printf 'opencode-assistant: no server password at %s\n' "$password_file" >&2
+            printf 'opencode-assistant: no assistant-server password at %s\n' "$password_file" >&2
             exit 1
           fi
 
