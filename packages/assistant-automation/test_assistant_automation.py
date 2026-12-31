@@ -15,8 +15,8 @@ EXPECTED_PROMPT = (
     "Review the local sources mounted for this assistant (email and calendar "
     "under /var/lib/state/agent/local, plus /srv/files, /srv/finance, "
     "/srv/history and /srv/sdlc) for the weekly assistant briefing. Write the "
-    "briefing as a dated Markdown note under /srv/files/notes/ and keep it "
-    "concise and actionable."
+    "briefing as a dated Markdown note under /srv/files/notes/weekly-briefings/ "
+    "and keep it concise and actionable."
 )
 EXPECTED_TRIGGER = {"type": "cron", "cron": "0 8 * * 1", "tz": "America/New_York"}
 

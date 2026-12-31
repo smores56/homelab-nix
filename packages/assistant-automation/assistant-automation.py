@@ -33,7 +33,8 @@ def prompt(home: str) -> str:
         f"Review the local sources mounted for this assistant (email and calendar "
         f"under {home}, plus /srv/files, /srv/finance, /srv/history and /srv/sdlc) "
         "for the weekly assistant briefing. Write the briefing as a dated Markdown "
-        "note under /srv/files/notes/ and keep it concise and actionable."
+        "note under /srv/files/notes/weekly-briefings/ and keep it concise and "
+        "actionable."
     )
 
 
