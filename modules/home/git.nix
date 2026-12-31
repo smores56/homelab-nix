@@ -52,6 +52,7 @@
             name = "Sam Mohr";
             email = "sam@sammohr.dev";
           };
+          ghq.root = "~/Repos";
           smores = {
             flow = "local";
             reposRoot = "~/Repos";

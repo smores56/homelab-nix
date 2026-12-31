@@ -136,6 +136,7 @@
         enable = true;
         settings = {
           shell = "{env:HOME}/.config/shell/opencode/bash";
+          worktree.directory = ".worktrees";
           compaction.buffer = "60%";
           experimental.home_memory = true;
         };
@@ -185,7 +186,7 @@
               if [ -z "''${AGENT_BROWSER_CDP:-}" ]; then
                 export AGENT_BROWSER_CDP=http://127.0.0.1:9222
               fi
-              exec ${pkgs.bash}/bin/bash -c "$2"
+              exec ${pkgs.bash}/bin/bash -c "if command -v wt >/dev/null 2>&1; then eval \"\$(wt config shell init bash)\"; fi''\n$2"
               ;;
             *)
               shell=''${SHELL:-${pkgs.bash}/bin/bash}
