@@ -262,14 +262,14 @@ ruleset/review requirement for `.github/workflows/**` (outside this feature).
      `Authorization: RemoteAuth <token>` and receives **no PAT injection**;
    - upload/download actions on GitHub-returned presigned storage hosts. These
      hosts are not `.github.com` names and must not receive the PAT.
-3. Presigned storage hosts are not in the current egress allowlist. During
-   live smoke, capture the hostnames (for example with `GIT_TRACE=1
-   GIT_CURL_VERBOSE=1`, keeping only host/connect lines and never printing
-   headers or signed URLs). Add each exact hostname to `egressHostNames`
-   (option `homelab.agents.gateway.egressHosts`) in
-   `modules/agents/gateway.nix` as an unauthenticated host, redeploy and rerun
-   the LFS round-trip. Do not add wildcards or any PAT-bearing route for
-   storage hosts.
+3. Live smoke observed the presigned transfer host
+   `github-cloud.s3.amazonaws.com`; it is in `egressHostNames` (option
+   `homelab.agents.gateway.egressHosts`) in `modules/agents/gateway.nix` as an
+   exact unauthenticated host. If GitHub changes the storage hostname, capture
+   it from a failing push (for example with `GIT_TRACE=1 GIT_CURL_VERBOSE=1`,
+   keeping only host/connect lines and never printing headers or signed URLs),
+   add each exact hostname the same way, redeploy and rerun the LFS
+   round-trip. Do not add wildcards or any PAT-bearing route for storage hosts.
 
 ## Live smoke checklist (`live-smoke-and-lfs-hosts`)
 
@@ -349,14 +349,17 @@ gh release create v0.0.0-broker-smoke /tmp/rel-smoke.txt \
 # uploads.github.com route: POST /repos/smores56/homelab-nix/releases/<id>/assets
 
 repo_id=$(gh api repos/smores56/homelab-nix --jq .id)
-printf 'attachment smoke\n' > /tmp/attach-smoke.txt
+printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=' \
+  | base64 -d > /tmp/attach-smoke.png
 curl -sS --fail-with-body -X POST \
-  https://uploads.github.com/user-attachments/assets \
+  "https://uploads.github.com/user-attachments/assets?name=attach-smoke.png&content_type=image/png&repository_id=$repo_id" \
   -H 'Authorization: Bearer brokered' \
-  -F "file=@/tmp/attach-smoke.txt" \
-  -F "repository_id=$repo_id"
-# expect an uploaded attachment URL/response; reference it in a smoke PR/issue
-# comment if the link flow is part of the test, then clean up the comment/release
+  -H 'Accept: application/json' \
+  -H 'Content-Type: image/png' \
+  --data-binary @/tmp/attach-smoke.png
+# The endpoint takes query parameters (name/content_type/repository_id) and a
+# raw image/video body; multipart form fields return 400 Invalid name for request.
+# Expect a 201 JSON response with a user-attachments URL; clean up the release.
 gh release delete v0.0.0-broker-smoke --yes --cleanup-tag
 ```
 
@@ -365,7 +368,7 @@ gh release delete v0.0.0-broker-smoke --yes --cleanup-tag
 ```sh
 curl -fsSL -o /tmp/homelab-nix-main.tar.gz \
   https://codeload.github.com/smores56/homelab-nix/tar.gz/refs/heads/main
-tar -tzf /tmp/homelab-nix-main.tar.gz | head
+test -s /tmp/homelab-nix-main.tar.gz && wc -c /tmp/homelab-nix-main.tar.gz
 ```
 
 ### Git LFS round-trip and storage host discovery
