@@ -69,6 +69,43 @@ let
     SystemCallArchitectures = "native";
   };
 
+  # isync and vdirsyncer create files/dirs with explicit 0600/0700 modes, which
+  # masks inherited ACLs and hides new data from the assistant (uid 967) and
+  # smores. Restore the raw-tree ACL entries on collector-owned paths changed
+  # since the marker; raw roots and pre-existing smores-owned files are skipped
+  # because a non-owner cannot change their ACLs. The scan-start marker keeps
+  # changes made during a scan visible to the next pass.
+  mkAclRepair =
+    pkgs:
+    pkgs.writeShellApplication {
+      name = "collectors-acl-repair";
+      runtimeInputs = [
+        pkgs.acl
+        pkgs.coreutils
+        pkgs.findutils
+      ];
+      text = ''
+        set -euo pipefail
+        target=$1
+        marker=$2
+        mkdir -p "$(dirname "$marker")"
+        start_marker="$marker.start"
+        touch "$start_marker"
+        trap 'rm -f "$start_marker"' EXIT
+        changed=()
+        if [ -e "$marker" ]; then
+          changed=(-newer "$marker")
+        fi
+        dir_acl='u::rwx,u:1001:rwx,u:967:r-x,u:1000:rwx,g::r-x,m::rwx,o::---,d:u::rwx,d:u:1001:rwx,d:u:967:r-x,d:u:1000:rwx,d:g::r-x,d:m::rwx,d:o::---'
+        file_acl='u::rw-,u:1001:rw-,u:967:r--,u:1000:rw-,g::r--,m::rw-,o::---'
+        find "$target" -uid "$(id -u)" -type d "''${changed[@]}" \
+          -exec setfacl --physical --modify "$dir_acl" -- {} +
+        find "$target" -uid "$(id -u)" -type f "''${changed[@]}" \
+          -exec setfacl --physical --modify "$file_acl" -- {} +
+        mv -f "$start_marker" "$marker"
+      '';
+    };
+
   collectorsModule =
     { config, lib, pkgs, ... }:
     let
@@ -78,6 +115,49 @@ let
       beetsConfig = pkgs.writeText "beets-config.yaml" (beetsConfigText cfg);
       sslCertFile = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
       mounts = dirs: lib.concatStringsSep " " dirs;
+
+      aclRepair = mkAclRepair pkgs;
+      repairAcl =
+        target: name:
+        "${aclRepair}/bin/collectors-acl-repair ${lib.escapeShellArg target} ${lib.escapeShellArg "${cfg.stateDir}/acl-repair/${name}.marker"}";
+      repairEmails = repairAcl cfg.emailDir "email";
+      repairCalendar = repairAcl cfg.calendarDir "calendar";
+      repairFinance = repairAcl cfg.financeDir "finance";
+      repairHistory = repairAcl cfg.historyDir "history";
+      repairMusic = repairAcl cfg.musicDir "music";
+      repairs = [
+        {
+          enable = cfg.mail.enable;
+          target = cfg.emailDir;
+          unit = "mbsync.service";
+          command = repairEmails;
+        }
+        {
+          enable = cfg.calendar.enable;
+          target = cfg.calendarDir;
+          unit = "vdirsyncer@fastmail.service";
+          command = repairCalendar;
+        }
+        {
+          enable = cfg.finance.enable;
+          target = cfg.financeDir;
+          unit = "finance.service";
+          command = repairFinance;
+        }
+        {
+          enable = cfg.history.enable;
+          target = cfg.historyDir;
+          unit = "ffsclient-history.service";
+          command = repairHistory;
+        }
+        {
+          enable = cfg.beets.enable;
+          target = cfg.musicDir;
+          unit = "beets-import.service";
+          command = repairMusic;
+        }
+      ];
+      enabledRepairs = builtins.filter (repair: repair.enable) repairs;
     in
     {
       options.homelab.agents.collectors = {
@@ -277,6 +357,22 @@ let
           "d ${cfg.stateDir}/beets 0700 ${cfg.user} ${cfg.group} -"
         ];
 
+        systemd.services.collectors-acl-repair = lib.mkIf (enabledRepairs != [ ]) {
+          description = "Repair raw-dataset ACL masks after restrictive-mode collector writes";
+          wantedBy = [ "multi-user.target" ];
+          before = map (repair: repair.unit) enabledRepairs;
+          unitConfig.RequiresMountsFor = [ cfg.stateDir ] ++ map (repair: repair.target) enabledRepairs;
+          serviceConfig = serviceHardening // {
+            Type = "oneshot";
+            User = cfg.user;
+            Group = cfg.group;
+            UMask = "0077";
+            TimeoutStartSec = 3600;
+            ExecStart = map (repair: repair.command) enabledRepairs;
+            ReadWritePaths = [ cfg.stateDir ] ++ map (repair: repair.target) enabledRepairs;
+          };
+        };
+
         systemd.services.mbsync = lib.mkIf cfg.mail.enable {
           description = "Mirror Fastmail folders into ${cfg.emailDir} (download-only)";
           after = [ "network-online.target" ];
@@ -297,6 +393,7 @@ let
             TimeoutStartSec = 7200;
             ImportCredential = [ cfg.mail.credential ];
             ExecStart = "${pkgs.isync}/bin/mbsync -c ${mbsyncConfig} -a";
+            ExecStartPost = repairEmails;
             ReadWritePaths = [
               cfg.emailDir
               cfg.stateDir
@@ -373,6 +470,7 @@ let
           };
           serviceConfig = {
             ImportCredential = [ cfg.calendar.credential ];
+            ExecStartPost = repairCalendar;
             ReadWritePaths = [
               cfg.calendarDir
               cfg.stateDir
@@ -402,7 +500,10 @@ let
             TimeoutStartSec = 300;
             ImportCredential = [ cfg.finance.credential ];
             ExecStart = "${financePackage}/bin/collectors-finance";
-            ExecStartPost = "${pkgs.hledger}/bin/hledger -f ${cfg.financeDir}/finance.journal check";
+            ExecStartPost = [
+              repairFinance
+              "${pkgs.hledger}/bin/hledger -f ${cfg.financeDir}/finance.journal check"
+            ];
             ReadWritePaths = [
               cfg.financeDir
               cfg.stateDir
@@ -452,6 +553,7 @@ let
             UMask = "0077";
             TimeoutStartSec = 300;
             ExecStart = "${lib.getExe pkgs.firefox-sync-client} list history --decoded --format json --minimized-json --sessionfile ${cfg.history.sessionFile} -o ${cfg.historyDir}/history.json";
+            ExecStartPost = repairHistory;
             ReadWritePaths = [
               cfg.historyDir
               cfg.stateDir
@@ -496,6 +598,7 @@ let
             UMask = "0077";
             TimeoutStartSec = 3600;
             ExecStart = "${lib.getExe pkgs.beets} -c ${beetsConfig} import -q ${cfg.musicDir}";
+            ExecStartPost = repairMusic;
             ReadWritePaths = [
               cfg.musicDir
               cfg.stateDir
@@ -626,6 +729,64 @@ in
             && lib.hasInfix "directory: /srv/music" (beetsConfigText cfg)
             && lib.hasInfix "library: /var/lib/state/collectors/beets/library.db" (beetsConfigText cfg);
         }
+        {
+          name = "acl-repair";
+          ok =
+            let
+              repair = collectors.systemd.services.collectors-acl-repair;
+              expected = [
+                {
+                  target = "/srv/email";
+                  marker = "acl-repair/email.marker";
+                }
+                {
+                  target = "/srv/calendar";
+                  marker = "acl-repair/calendar.marker";
+                }
+                {
+                  target = "/srv/finance";
+                  marker = "acl-repair/finance.marker";
+                }
+                {
+                  target = "/srv/history";
+                  marker = "acl-repair/history.marker";
+                }
+                {
+                  target = "/srv/music";
+                  marker = "acl-repair/music.marker";
+                }
+              ];
+              hasCommand =
+                target: marker: service:
+                let
+                  post = joined (service.serviceConfig.ExecStartPost or "");
+                in
+                lib.hasInfix "collectors-acl-repair" post
+                && lib.hasInfix target post
+                && lib.hasInfix marker post;
+              commands = repair.serviceConfig.ExecStart;
+            in
+            lib.elem "multi-user.target" repair.wantedBy
+            && repair.serviceConfig.User == "collectors"
+            && repair.serviceConfig.Type == "oneshot"
+            && lib.length commands == lib.length expected
+            && lib.all (
+              item:
+              lib.any (cmd: lib.hasInfix item.target cmd && lib.hasInfix item.marker cmd) commands
+            ) expected
+            && lib.all (unit: lib.elem unit repair.before) [
+              "mbsync.service"
+              "vdirsyncer@fastmail.service"
+              "finance.service"
+              "ffsclient-history.service"
+              "beets-import.service"
+            ]
+            && hasCommand "/srv/email" "acl-repair/email.marker" collectors.systemd.services.mbsync
+            && hasCommand "/srv/calendar" "acl-repair/calendar.marker" collectors.systemd.services."vdirsyncer@fastmail"
+            && hasCommand "/srv/finance" "acl-repair/finance.marker" collectors.systemd.services.finance
+            && hasCommand "/srv/history" "acl-repair/history.marker" collectors.systemd.services.ffsclient-history
+            && hasCommand "/srv/music" "acl-repair/music.marker" collectors.systemd.services.beets-import;
+        }
       ];
       ok = lib.all (c: c.ok) checked;
       failed = map (c: c.name) (builtins.filter (c: !c.ok) checked);
@@ -698,6 +859,44 @@ in
         assert json.loads(result.stdout)["journal_changed"] is False
         assert (finance / "finance.journal").stat().st_ino == before.st_ino
         PY
+        touch $out
+      '';
+      checks.agents-collectors-acl-repair = pkgs.runCommand "check-agents-collectors-acl-repair" {
+        nativeBuildInputs = [
+          pkgs.acl
+          pkgs.coreutils
+          pkgs.findutils
+          pkgs.gnugrep
+        ];
+      } ''
+        set -euo pipefail
+        repair=${mkAclRepair pkgs}/bin/collectors-acl-repair
+        root="$TMPDIR/tree"
+        marker="$TMPDIR/state/acl-repair/email.marker"
+        mkdir -p "$root"
+        # The Nix sandbox filesystem may not support POSIX ACLs; exercise the
+        # repair whenever it does.
+        if setfacl -m u:967:r-x,d:u:967:r-x,u:1000:rwx,d:u:1000:rwx,u:1001:rwx,d:u:1001:rwx,m::rwx,d:m::rwx "$root" 2>/dev/null; then
+          mkdir -p "$root/INBOX/cur"
+          chmod 700 "$root/INBOX" "$root/INBOX/cur"
+          touch "$root/INBOX/cur/msg"
+          chmod 600 "$root/INBOX/cur/msg"
+          "$repair" "$root" "$marker"
+          getfacl -p "$root/INBOX" | grep -qx 'mask::rwx'
+          getfacl -p "$root/INBOX" | grep -qx 'user:967:r-x'
+          getfacl -p "$root/INBOX" | grep -qx 'default:user:967:r-x'
+          getfacl -p "$root/INBOX/cur/msg" | grep -qx 'mask::rw-'
+          getfacl -p "$root/INBOX/cur/msg" | grep -qx 'user:967:r--'
+          test -f "$marker"
+          touch -d '1 hour ago' "$marker"
+          mkdir -p "$root/INBOX/new"
+          chmod 700 "$root/INBOX/new"
+          touch "$root/INBOX/new/msg2"
+          chmod 600 "$root/INBOX/new/msg2"
+          "$repair" "$root" "$marker"
+          getfacl -p "$root/INBOX/new" | grep -qx 'mask::rwx'
+          getfacl -p "$root/INBOX/new/msg2" | grep -qx 'mask::rw-'
+        fi
         touch $out
       '';
     };

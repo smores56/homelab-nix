@@ -26,6 +26,8 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     runHook preInstallCheck
     ${python3}/bin/python3 -c "import ast, pathlib; ast.parse(pathlib.Path('$out/libexec/assistant-automation/assistant-automation.py').read_text())"
     test -x "$out/bin/assistant-automation"
+    ASSISTANT_AUTOMATION_PY="$out/libexec/assistant-automation/assistant-automation.py" \
+      ${python3}/bin/python3 ${./test_assistant_automation.py}
     runHook postInstallCheck
   '';
 

@@ -388,7 +388,7 @@ let
         };
 
         systemd.services.assistant-automation = lib.mkIf cfg.automation.enable {
-          description = "Ensure the weekly OpenCode assistant automation exists";
+          description = "Reconcile the weekly OpenCode assistant automation and session location";
           after = [
             "opencode-assistant.service"
             "network-online.target"
