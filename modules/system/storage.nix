@@ -39,7 +39,7 @@ let
         "sdlc"
       ];
 
-      stateDirs = [
+      legacyStateDirs = [
         # Postgres (uid 71) must traverse the immich-owned parent.
         { path = "/var/lib/state/immich"; mode = "0751"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/immich/postgres"; mode = "0700"; user = "71"; group = "71"; }
@@ -63,7 +63,7 @@ let
         { path = "/var/lib/state/warpgate"; mode = "0750"; user = "1000"; group = "1000"; }
       ];
 
-      cacheDirs = [
+      legacyCacheDirs = [
         { path = "/var/lib/cache"; mode = "0755"; user = "root"; group = "root"; }
         { path = "/var/lib/cache/agent"; mode = "0755"; user = "root"; group = "root"; }
         # The inference guest's llama-cpp service runs as a DynamicUser, so
@@ -102,6 +102,58 @@ let
             default = "weekly";
             description = "btrfs scrub timer interval.";
           };
+        };
+        stateDirs = lib.mkOption {
+          type = lib.types.listOf (
+            lib.types.submodule {
+              options = {
+                path = lib.mkOption {
+                  type = lib.types.str;
+                  description = "State directory path under /var/lib/state.";
+                };
+                mode = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Directory mode for the tmpfiles rule.";
+                };
+                user = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Owner for the tmpfiles rule.";
+                };
+                group = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Group for the tmpfiles rule.";
+                };
+              };
+            }
+          );
+          default = [ ];
+          description = "Additional state directories contributed by features.";
+        };
+        cacheDirs = lib.mkOption {
+          type = lib.types.listOf (
+            lib.types.submodule {
+              options = {
+                path = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Cache directory path under /var/lib/cache.";
+                };
+                mode = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Directory mode for the tmpfiles rule.";
+                };
+                user = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Owner for the tmpfiles rule.";
+                };
+                group = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Group for the tmpfiles rule.";
+                };
+              };
+            }
+          );
+          default = [ ];
+          description = "Additional cache directories contributed by features.";
         };
       };
 
@@ -172,8 +224,8 @@ let
             (dir "/var/home/smores/Documents" "0750" "smores" "smores")
             (acl "/var/home/smores/Documents" "u:1000:rwx,d:u:1000:rwx,d:u:smores:rwx,m::rwx,d:m::rwx")
           ]
-          ++ mkDirs stateDirs
-          ++ mkDirs cacheDirs;
+          ++ mkDirs (legacyStateDirs ++ cfg.stateDirs)
+          ++ mkDirs (legacyCacheDirs ++ cfg.cacheDirs);
       };
     };
 in

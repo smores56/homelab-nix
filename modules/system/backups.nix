@@ -8,6 +8,82 @@ let
     cache = "/var/lib/cache";
   };
 
+  sourceRoot = source:
+    if source == "/raw/immich-media" then
+      {
+        root = "cache";
+        liveMount = "/var/lib/cache";
+        relative = "immich/media";
+      }
+    else if lib.hasPrefix "/raw/" source then
+      {
+        root = "raw";
+        liveMount = "/var/srv";
+        relative = lib.removePrefix "/raw/" source;
+      }
+    else if lib.hasPrefix "/state/" source then
+      {
+        root = "state";
+        liveMount = "/var/lib/state";
+        relative = lib.removePrefix "/state/" source;
+      }
+    else
+      throw "homelab.backups: backup source ${source} is outside /raw and /state";
+
+  legacyJobs = {
+    files = {
+      sources = [ "/raw/files" "/state/syncthing" ];
+    };
+    photos = {
+      sources = [
+        "/raw/photos"
+        "/raw/immich-media"
+        "/state/immich"
+      ];
+    };
+    books = {
+      sources = [ "/raw/books" "/state/calibre" ];
+    };
+    beszel = {
+      sources = [ "/state/beszel" ];
+    };
+    music = {
+      sources = [ "/raw/music" "/state/navidrome" ];
+    };
+    wallpapers = {
+      sources = [ "/raw/wallpapers" ];
+    };
+    github = {
+      sources = [ "/raw/github" ];
+    };
+    feeds = {
+      sources = [
+        "/raw/email"
+        "/raw/calendar"
+        "/raw/finance"
+        "/raw/history"
+        "/raw/sdlc"
+        "/state/collectors"
+      ];
+    };
+    "agent-local" = {
+      sources = [ "/state/agent/local" ];
+      excludes = [
+        "/state/agent/local/.local/share/mise"
+        "/state/agent/local/.cache"
+        "/state/agent/local/.local/state/mise"
+      ];
+    };
+    "agent-coding" = {
+      sources = [ "/state/agent/coding" ];
+      excludes = [
+        "/state/agent/coding/.local/share/mise"
+        "/state/agent/coding/.cache"
+        "/state/agent/coding/.local/state/mise"
+      ];
+    };
+  };
+
   mkSnapshotScript =
     pkgs:
     pkgs.writeShellApplication {
@@ -169,60 +245,6 @@ let
         };
       };
 
-      jobs = {
-        files = {
-          sources = [ "/raw/files" "/state/syncthing" ];
-        };
-        photos = {
-          sources = [
-            "/raw/photos"
-            "/raw/immich-media"
-            "/state/immich"
-          ];
-        };
-        books = {
-          sources = [ "/raw/books" "/state/calibre" ];
-        };
-        beszel = {
-          sources = [ "/state/beszel" ];
-        };
-        music = {
-          sources = [ "/raw/music" "/state/navidrome" ];
-        };
-        wallpapers = {
-          sources = [ "/raw/wallpapers" ];
-        };
-        github = {
-          sources = [ "/raw/github" ];
-        };
-        feeds = {
-          sources = [
-            "/raw/email"
-            "/raw/calendar"
-            "/raw/finance"
-            "/raw/history"
-            "/raw/sdlc"
-            "/state/collectors"
-          ];
-        };
-        "agent-local" = {
-          sources = [ "/state/agent/local" ];
-          excludes = [
-            "/state/agent/local/.local/share/mise"
-            "/state/agent/local/.cache"
-            "/state/agent/local/.local/state/mise"
-          ];
-        };
-        "agent-coding" = {
-          sources = [ "/state/agent/coding" ];
-          excludes = [
-            "/state/agent/coding/.local/share/mise"
-            "/state/agent/coding/.cache"
-            "/state/agent/coding/.local/state/mise"
-          ];
-        };
-      };
-
       globalExcludes = [
         "/cache/**"
         "/var/lib/cache/**"
@@ -233,28 +255,6 @@ let
         "/state/agent/*/browser-profile/**"
         "/state/agent/*/downloads/**"
       ];
-
-      sourceRoot = source:
-        if source == "/raw/immich-media" then
-          {
-            root = "cache";
-            liveMount = "/var/lib/cache";
-            relative = "immich/media";
-          }
-        else if lib.hasPrefix "/raw/" source then
-          {
-            root = "raw";
-            liveMount = "/var/srv";
-            relative = lib.removePrefix "/raw/" source;
-          }
-        else if lib.hasPrefix "/state/" source then
-          {
-            root = "state";
-            liveMount = "/var/lib/state";
-            relative = lib.removePrefix "/state/" source;
-          }
-        else
-          throw "homelab.backups: backup source ${source} is outside /raw and /state";
 
       mkBackup =
         unit: job: targetName: target:
@@ -352,7 +352,7 @@ let
       backups = lib.flatten (
         lib.mapAttrsToList (
           unit: job: lib.mapAttrsToList (targetName: target: mkBackup unit job targetName target) targets
-        ) jobs
+        ) cfg.jobs
       );
     in
     {
@@ -410,6 +410,27 @@ let
             resticprofile `--lock-wait 4h` setting as Restic's `--retry-lock`.
           '';
         };
+
+        jobs = lib.mkOption {
+          type = lib.types.attrsOf (
+            lib.types.submodule {
+              options = {
+                sources = lib.mkOption {
+                  type = lib.types.listOf lib.types.str;
+                  description = "Backup sources under /raw or /state.";
+                };
+                excludes = lib.mkOption {
+                  type = lib.types.listOf lib.types.str;
+                  default = [ ];
+                  description = "Additional restic exclude patterns for this job.";
+                };
+              };
+            }
+          );
+          default = { };
+          apply = jobs: legacyJobs // jobs;
+          description = "Additional backup jobs contributed by features; names override legacy jobs.";
+        };
       };
 
       config = {
@@ -461,85 +482,14 @@ let
       c = hostConfig.config;
       lib = inputs.nixpkgs.lib;
 
-      units = {
-        files = {
-          sources = [ "/raw/files" "/state/syncthing" ];
-          roots = [
-            "raw"
-            "state"
-          ];
-        };
-        photos = {
-          sources = [
-            "/raw/photos"
-            "/raw/immich-media"
-            "/state/immich"
-          ];
-          roots = [
-            "raw"
-            "cache"
-            "state"
-          ];
-        };
-        books = {
-          sources = [ "/raw/books" "/state/calibre" ];
-          roots = [
-            "raw"
-            "state"
-          ];
-        };
-        beszel = {
-          sources = [ "/state/beszel" ];
-          roots = [ "state" ];
-        };
-        music = {
-          sources = [ "/raw/music" "/state/navidrome" ];
-          roots = [
-            "raw"
-            "state"
-          ];
-        };
-        wallpapers = {
-          sources = [ "/raw/wallpapers" ];
-          roots = [ "raw" ];
-        };
-        github = {
-          sources = [ "/raw/github" ];
-          roots = [ "raw" ];
-        };
-        feeds = {
-          sources = [
-            "/raw/email"
-            "/raw/calendar"
-            "/raw/finance"
-            "/raw/history"
-            "/raw/sdlc"
-            "/state/collectors"
-          ];
-          roots = [
-            "raw"
-            "state"
-          ];
-        };
-        "agent-local" = {
-          sources = [ "/state/agent/local" ];
-          roots = [ "state" ];
-          excludes = [
-            "/state/agent/local/.local/share/mise"
-            "/state/agent/local/.cache"
-            "/state/agent/local/.local/state/mise"
-          ];
-        };
-        "agent-coding" = {
-          sources = [ "/state/agent/coding" ];
-          roots = [ "state" ];
-          excludes = [
-            "/state/agent/coding/.local/share/mise"
-            "/state/agent/coding/.cache"
-            "/state/agent/coding/.local/state/mise"
-          ];
-        };
-      };
+      units = lib.mapAttrs (
+        _: job:
+        {
+          inherit (job) sources;
+          roots = lib.unique (map (source: (sourceRoot source).root) job.sources);
+          excludes = job.excludes or [ ];
+        }
+      ) c.homelab.backups.jobs;
 
       targets = {
         ssd = {
@@ -623,15 +573,9 @@ let
               expectedBind = map (
                 source:
                 let
-                  root =
-                    if source == "/raw/immich-media" then
-                      { name = "cache"; relative = "immich/media"; }
-                    else if lib.hasPrefix "/raw/" source then
-                      { name = "raw"; relative = lib.removePrefix "/raw/" source; }
-                    else
-                      { name = "state"; relative = lib.removePrefix "/state/" source; };
+                  spec = sourceRoot source;
                 in
-                "-${snapshotRoot}/${root.name}/${root.relative}:${source}"
+                "-${snapshotRoot}/${spec.root}/${spec.relative}:${source}"
               ) job.sources;
               expectedMounts = map (root: rootMounts.${root}) job.roots ++ [ "/.snapshots" ] ++ lib.optional (targetInfo.mount != null) targetInfo.mount;
             in
@@ -661,7 +605,7 @@ let
                 msg = "${name}: paths";
               }
               {
-                ok = lib.all (p: lib.elem p b.exclude) (requiredExcludes ++ (job.excludes or [ ]));
+                ok = lib.all (p: lib.elem p b.exclude) (requiredExcludes ++ job.excludes);
                 msg = "${name}: excluded patterns";
               }
               {

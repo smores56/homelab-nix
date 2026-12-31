@@ -117,63 +117,144 @@ let
   makeGuestsHostModule =
     { guests, systems }:
     { lib, pkgs, config, ... }:
+    let
+      guestNetwork = config.homelab.guestNetwork;
+
+      guestFor =
+        name:
+        if builtins.hasAttr name guests then
+          guests.${name}
+        else
+          throw "guests: homelab.guestNetwork references unknown guest `${name}`";
+
+      guestAddress = name: (guestFor name).address;
+      guestPort = name: (guestFor name).port;
+
+      egressRules = lib.concatMapStrings (name: ''
+        iifname "${interfaceFor name}" ip saddr ${guestAddress name} ip daddr != 10.0.0.0/24 accept
+      '') guestNetwork.egress;
+
+      meshRules = lib.concatMapStrings (entry: ''
+        iifname "${interfaceFor entry.from}" ip saddr ${guestAddress entry.from} ip daddr ${guestAddress entry.to} tcp dport { ${lib.concatMapStringsSep ", " toString entry.ports} } accept
+      '') guestNetwork.mesh;
+
+      natSources = lib.concatStringsSep ", " (lib.unique (map guestAddress guestNetwork.egress));
+    in
     {
-      imports = [
-        inputs.microvm.nixosModules.host
-        inputs.sops-nix.nixosModules.sops
-      ];
+      imports =
+        [
+          inputs.microvm.nixosModules.host
+          inputs.sops-nix.nixosModules.sops
+        ]
+        ++ lib.mapAttrsToList (_: g: g.hostModule) guests;
 
-      microvm.vms = lib.mapAttrs (name: _: {
-        evaluatedConfig = systems.${name};
-        restartIfChanged = true;
-      }) guests;
-
-      # microvm.nix triggers a restart on the guest toplevel; the runner package
-      # carries memory, CPU, devices and shares too, so include it as well.
-      systemd.services = lib.mapAttrs' (name: _: lib.nameValuePair "microvm@${name}" {
-        restartTriggers = [ systems.${name}.config.microvm.declaredRunner ];
-      }) guests;
-
-      boot.kernel.sysctl."net.ipv4.ip_forward" = lib.mkDefault 1;
-      networking.nftables.enable = lib.mkDefault true;
-      networking.firewall.filterForward = true;
-      networking.firewall.extraForwardRules = lib.concatStrings (
-        lib.mapAttrsToList (name: g: ''
-          iifname "${config.services.tailscale.interfaceName}" oifname "${interfaceFor name}" ip daddr ${g.address} tcp dport ${toString g.port} accept
-        '') guests
-      );
-      # Each tap carries exactly one guest; drop spoofed source addresses
-      # before routing so per-source forward/NAT rules cannot be bypassed.
-      networking.nftables.tables.homelab_guest_source = {
-        family = "ip";
-        content = ''
-          chain prerouting {
-            type filter hook prerouting priority raw; policy accept;
-            ${lib.concatStrings (lib.mapAttrsToList (name: g: ''
-              iifname "${interfaceFor name}" ip saddr != ${g.address} drop
-            '') guests)}
-          }
-        '';
+      options.homelab.guestNetwork = lib.mkOption {
+        type = lib.types.submodule {
+          options = {
+            egress = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              default = [ ];
+              description = "Guest names allowed outbound through the guest network (outside 10.0.0.0/24).";
+            };
+            mesh = lib.mkOption {
+              type = lib.types.listOf (
+                lib.types.submodule {
+                  options = {
+                    from = lib.mkOption {
+                      type = lib.types.str;
+                      description = "Source guest name.";
+                    };
+                    to = lib.mkOption {
+                      type = lib.types.str;
+                      description = "Destination guest name.";
+                    };
+                    ports = lib.mkOption {
+                      type = lib.types.listOf lib.types.port;
+                      description = "Destination TCP ports allowed from the source guest.";
+                    };
+                  };
+                }
+              );
+              default = [ ];
+              description = "Directed guest-to-guest TCP rules.";
+            };
+          };
+        };
+        default = { };
+        description = "Host-side guest network policy contributed by guest hostModules.";
       };
 
-      sops.secrets = lib.listToAttrs (
-        lib.concatLists (
-          lib.mapAttrsToList (
-            name: g:
-            lib.mapAttrsToList (cname: cred: {
-              name = "${name}-${cname}";
-              value = {
-                sopsFile = cred.sopsFile;
-                key = if cred.key != null then cred.key else cname;
-                format = cred.format;
-                owner = "microvm";
-                mode = "0400";
-                restartUnits = [ "microvm@${name}.service" ];
-              };
-            }) g.credentials
-          ) guests
-        )
-      );
+      config = {
+        microvm.vms = lib.mapAttrs (name: _: {
+          evaluatedConfig = systems.${name};
+          restartIfChanged = true;
+        }) guests;
+
+        # microvm.nix triggers a restart on the guest toplevel; the runner package
+        # carries memory, CPU, devices and shares too, so include it as well.
+        systemd.services = lib.mapAttrs' (name: _: lib.nameValuePair "microvm@${name}" {
+          restartTriggers = [ systems.${name}.config.microvm.declaredRunner ];
+        }) guests;
+
+        boot.kernel.sysctl."net.ipv4.ip_forward" = lib.mkDefault 1;
+        networking.nftables.enable = lib.mkDefault true;
+        networking.firewall.filterForward = true;
+        networking.firewall.extraForwardRules =
+          lib.concatStrings (
+            lib.mapAttrsToList (name: _: ''
+              iifname "${config.services.tailscale.interfaceName}" oifname "${interfaceFor name}" ip daddr ${guestAddress name} tcp dport ${toString (guestPort name)} accept
+            '') guests
+          )
+          + egressRules
+          + meshRules;
+        # Each tap carries exactly one guest; drop spoofed source addresses
+        # before routing so per-source forward/NAT rules cannot be bypassed.
+        networking.nftables.tables = lib.mkMerge [
+          {
+            homelab_guest_source = {
+              family = "ip";
+              content = ''
+                chain prerouting {
+                  type filter hook prerouting priority raw; policy accept;
+                  ${lib.concatStrings (lib.mapAttrsToList (name: g: ''
+                    iifname "${interfaceFor name}" ip saddr != ${g.address} drop
+                  '') guests)}
+                }
+              '';
+            };
+          }
+          (lib.mkIf (guestNetwork.egress != [ ]) {
+            homelab_guest_network = {
+              family = "ip";
+              content = ''
+                chain postrouting {
+                  type nat hook postrouting priority srcnat; policy accept;
+                  ip saddr { ${natSources} } ip daddr != 10.0.0.0/24 masquerade
+                }
+              '';
+            };
+          })
+        ];
+
+        sops.secrets = lib.listToAttrs (
+          lib.concatLists (
+            lib.mapAttrsToList (
+              name: g:
+              lib.mapAttrsToList (cname: cred: {
+                name = "${name}-${cname}";
+                value = {
+                  sopsFile = cred.sopsFile;
+                  key = if cred.key != null then cred.key else cname;
+                  format = cred.format;
+                  owner = "microvm";
+                  mode = "0400";
+                  restartUnits = [ "microvm@${name}.service" ];
+                };
+              }) g.credentials
+            ) guests
+          )
+        );
+      };
     };
 
   guestsHostModule = makeGuestsHostModule {
@@ -206,6 +287,7 @@ let
         }
       ];
     };
+    hostModule = { };
     address = "10.0.0.99";
     port = 1234;
     domain = "test.example.com";
@@ -287,25 +369,77 @@ let
 
   checkHost =
     let
-      spec = testGuest "test";
-      systems = {
-        test = mkGuestSystem "test" spec;
+      testSpec = (testGuest "test") // {
+        hostModule = {
+          homelab.storage.stateDirs = [
+            {
+              path = "/var/lib/state/test-contribution";
+              mode = "0750";
+              user = "1000";
+              group = "1000";
+            }
+          ];
+          homelab.storage.cacheDirs = [
+            {
+              path = "/var/lib/cache/test-contribution";
+              mode = "0755";
+              user = "root";
+              group = "root";
+            }
+          ];
+          homelab.backups.jobs.test = {
+            sources = [ "/state/test-contribution" ];
+          };
+          homelab.guestNetwork.egress = [ "test" ];
+          homelab.guestNetwork.mesh = [
+            {
+              from = "test";
+              to = "test2";
+              ports = [ 4321 ];
+            }
+          ];
+          homelab.tailscaleServe.routes = [
+            {
+              service = "svc:test";
+              target = "http://10.0.0.99:1234";
+            }
+          ];
+        };
       };
+      secondSpec = (testGuest "test2") // {
+        address = "10.0.0.98";
+        port = 1235;
+        domain = null;
+        hostModule = {
+          homelab.tailscaleServe.routes = [
+            {
+              service = "svc:test2";
+              target = "http://10.0.0.98:1235";
+            }
+          ];
+        };
+      };
+      specs = {
+        test = testSpec;
+        test2 = secondSpec;
+      };
+      systems = lib.mapAttrs mkGuestSystem specs;
       hostSystem = inputs.nixpkgs.lib.nixosSystem {
         system = "x86_64-linux";
         modules = [
           (makeGuestsHostModule {
-            guests = {
-              test = spec;
-            };
+            guests = specs;
             inherit systems;
           })
           (makeProxyModule {
-            test = spec;
-            nodomain = spec // {
+            test = testSpec;
+            nodomain = testSpec // {
               domain = null;
             };
           })
+          config.flake.modules.nixos.storage
+          config.flake.modules.nixos.backups
+          config.flake.modules.nixos.tailscale-serve
           {
             system.stateVersion = "26.05";
             networking.hostName = "guest-host-test";
@@ -321,6 +455,9 @@ let
       host = hostSystem.config;
       guest = systems.test.config;
       iface = builtins.head guest.microvm.interfaces;
+      hasTmpfilesRule = needle: lib.any (r: lib.hasInfix needle r) host.systemd.tmpfiles.rules;
+      hasServeRoute = service: target:
+        lib.any (r: r.service == service && r.target == target) host.homelab.tailscaleServe.routes;
       failedAssertions = builtins.filter (a: !a.assertion) host.assertions;
     in
     if !(host.microvm.vms ? test) then
@@ -371,6 +508,38 @@ let
       throw "guest host check failed: caddy reverse proxy"
     else if host.boot.kernel.sysctl."net.ipv4.ip_forward" != 1 then
       throw "guest host check failed: ip_forward"
+    else if !(lib.any (
+      d: d.path == "/var/lib/state/test-contribution" && d.mode == "0750" && d.user == "1000" && d.group == "1000"
+    ) host.homelab.storage.stateDirs) then
+      throw "guest host check failed: hostModule storage stateDirs"
+    else if !(lib.any (
+      d: d.path == "/var/lib/cache/test-contribution" && d.mode == "0755" && d.user == "root" && d.group == "root"
+    ) host.homelab.storage.cacheDirs) then
+      throw "guest host check failed: hostModule storage cacheDirs"
+    else if !(hasTmpfilesRule "d /var/lib/state/test-contribution 0750 1000 1000 -") then
+      throw "guest host check failed: hostModule storage state tmpfiles rule"
+    else if !(hasTmpfilesRule "d /var/lib/cache/test-contribution 0755 root root -") then
+      throw "guest host check failed: hostModule storage cache tmpfiles rule"
+    else if !(host.homelab.backups.jobs ? test) then
+      throw "guest host check failed: hostModule backups job option"
+    else if !(host.services.restic.backups ? "test-ssd") then
+      throw "guest host check failed: hostModule backups restic unit"
+    else if host.services.restic.backups."test-ssd".paths != [ "/state/test-contribution" ] then
+      throw "guest host check failed: hostModule backups restic paths"
+    else if !(lib.hasInfix "iifname \"${iface.id}\" ip saddr 10.0.0.99 ip daddr != 10.0.0.0/24 accept" host.networking.firewall.extraForwardRules) then
+      throw "guest host check failed: derived egress rule missing"
+    else if !(lib.hasInfix "iifname \"${iface.id}\" ip saddr 10.0.0.99 ip daddr 10.0.0.98 tcp dport { 4321 } accept" host.networking.firewall.extraForwardRules) then
+      throw "guest host check failed: derived mesh rule missing"
+    else if !(host.networking.nftables.tables ? homelab_guest_network) then
+      throw "guest host check failed: derived guest NAT table missing"
+    else if !(lib.hasInfix "ip saddr { 10.0.0.99 } ip daddr != 10.0.0.0/24 masquerade" host.networking.nftables.tables.homelab_guest_network.content) then
+      throw "guest host check failed: derived guest NAT rule missing"
+    else if !(hasServeRoute "svc:test" "http://10.0.0.99:1234") then
+      throw "guest host check failed: hostModule tailscaleServe route test missing"
+    else if !(hasServeRoute "svc:test2" "http://10.0.0.98:1235") then
+      throw "guest host check failed: hostModule tailscaleServe route test2 missing"
+    else if !(host.systemd.services ? tailscale-serve) then
+      throw "guest host check failed: tailscale-serve service missing"
     else if failedAssertions != [ ] then
       throw "guest host check failed: host assertions: ${lib.concatMapStrings (a: a.message + "\n") failedAssertions}"
     else
@@ -415,6 +584,8 @@ let
       throw "guest actual-host check failed: forward filter disabled"
     else if !(host.networking.nftables.tables ? homelab_guest_source) then
       throw "guest actual-host check failed: guest source table missing"
+    else if host.networking.nftables.tables ? homelab_guest_network then
+      throw "guest actual-host check failed: unexpected guest network NAT table"
     else if !(lib.all (d: builtins.hasAttr d host.services.caddy.virtualHosts) expectedProxy) then
       throw "guest actual-host check failed: caddy virtual hosts"
     else if failedAssertions != [ ] then
@@ -436,6 +607,11 @@ in
               type = lib.types.deferredModule;
               default = { };
               description = "NixOS module for this guest's service configuration.";
+            };
+            hostModule = lib.mkOption {
+              type = lib.types.deferredModule;
+              default = { };
+              description = "NixOS host module for configuration owned by this guest.";
             };
             address = lib.mkOption {
               type = lib.types.str;
