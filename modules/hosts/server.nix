@@ -70,8 +70,6 @@
           networking.firewall.extraForwardRules = lib.concatStrings [
             egressRules
             warpgateRules
-            (meshRule "agent-assistant" "agent-gateway" [ 18011 18012 ])
-            (meshRule "agent-assistant" "inference" [ 8080 ])
             (meshRule "collectors" "agent-gateway" [ 18012 ])
           ];
 
@@ -144,7 +142,6 @@
               sopsFile = ../../secrets/smortress/backups.yaml;
               format = "yaml";
             };
-            agent-assistant-password = guestSecret "agent-assistant" ../../secrets/smortress/agent-assistant.yaml;
             agent-tinyfish-api-key = guestSecret "agent-gateway" ../../secrets/smortress/agent-gateway.yaml;
             collectors-fastmail-mail-password = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
             collectors-fastmail-calendar-password = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
@@ -174,10 +171,6 @@
               protocol = "tcp";
               port = 2222;
               target = "tcp://10.0.0.50:2222";
-            }
-            {
-              service = "svc:assistant";
-              target = "http://10.0.0.21:49376";
             }
           ];
           homelab.base = {

@@ -46,9 +46,6 @@ let
         { path = "/var/lib/state/collectors/ffs"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/collectors/beets"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/agent"; mode = "0755"; user = "root"; group = "root"; }
-        { path = "/var/lib/state/agent/local"; mode = "0750"; user = "967"; group = "967"; }
-        { path = "/var/lib/state/agent/local/email"; mode = "0750"; user = "967"; group = "967"; }
-        { path = "/var/lib/state/agent/local/calendar"; mode = "0750"; user = "967"; group = "967"; }
         { path = "/var/lib/state/warpgate"; mode = "0750"; user = "1000"; group = "1000"; }
       ];
 
@@ -275,8 +272,6 @@ in
         throw "storage check failed: sanoid must be disabled"
       else if !(hasRule "d /.snapshots 0700 root root") then
         throw "storage check failed: snapshots tmpfiles rule"
-      else if !(hasRule "d /var/lib/state/agent/local 0750 967 967") then
-        throw "storage check failed: agent uid 967 tmpfiles rule"
       else if !(hasRule "d /var/lib/cache/agent/model 0751 1000 1000") then
         throw "storage check failed: inference model traversal mode"
       else if !(hasRule "d /var/srv 0751 root root") then

@@ -1,6 +1,5 @@
 { config, inputs, lib, ... }:
 let
-  assistantModule = config.flake.modules.nixos.agent-assistant;
   gatewayModule = config.flake.modules.nixos.agent-gateway;
   gatewayCredentialsModule = config.flake.modules.nixos.agent-gateway-credentials;
   gatewayHostModule = config.flake.modules.nixos.agent-gateway-host;
@@ -16,108 +15,6 @@ let
   '';
 in
 {
-  guests.agent-assistant = {
-    address = "10.0.0.21";
-    port = 49376;
-    domain = null;
-    mem = 2304;
-    vcpu = 2;
-    user = null;
-    group = null;
-    module =
-      { ... }:
-      {
-        imports = [ assistantModule ];
-        networking.extraHosts = agentHosts;
-        microvm.credentialFiles = {
-          OPENCODE_SERVER_PASSWORD = "/run/secrets/agent-assistant-password";
-        };
-        microvm.shares = [
-          {
-            proto = "virtiofs";
-            tag = "state";
-            source = "/var/lib/state/agent/local";
-            mountPoint = "/var/lib/state/agent/local";
-          }
-          {
-            proto = "virtiofs";
-            tag = "files";
-            source = "/var/srv/files";
-            mountPoint = "/srv/files";
-            readOnly = true;
-          }
-          {
-            proto = "virtiofs";
-            tag = "todos";
-            source = "/var/srv/files/todos";
-            mountPoint = "/srv/files/todos";
-          }
-          {
-            proto = "virtiofs";
-            tag = "notes";
-            source = "/var/srv/files/notes";
-            mountPoint = "/srv/files/notes";
-          }
-          {
-            proto = "virtiofs";
-            tag = "photos";
-            source = "/var/srv/photos";
-            mountPoint = "/srv/photos";
-            readOnly = true;
-          }
-          {
-            proto = "virtiofs";
-            tag = "music";
-            source = "/var/srv/music";
-            mountPoint = "/srv/music";
-            readOnly = true;
-          }
-          {
-            proto = "virtiofs";
-            tag = "books";
-            source = "/var/srv/books";
-            mountPoint = "/srv/books";
-            readOnly = true;
-          }
-          {
-            proto = "virtiofs";
-            tag = "email";
-            source = "/var/srv/email";
-            mountPoint = "/var/lib/state/agent/local/email";
-            readOnly = true;
-          }
-          {
-            proto = "virtiofs";
-            tag = "calendar";
-            source = "/var/srv/calendar";
-            mountPoint = "/var/lib/state/agent/local/calendar";
-            readOnly = true;
-          }
-          {
-            proto = "virtiofs";
-            tag = "finance";
-            source = "/var/srv/finance";
-            mountPoint = "/srv/finance";
-            readOnly = true;
-          }
-          {
-            proto = "virtiofs";
-            tag = "history";
-            source = "/var/srv/history";
-            mountPoint = "/srv/history";
-            readOnly = true;
-          }
-          {
-            proto = "virtiofs";
-            tag = "sdlc";
-            source = "/var/srv/sdlc";
-            mountPoint = "/srv/sdlc";
-            readOnly = true;
-          }
-        ];
-      };
-  };
-
   guests.agent-gateway = {
     address = "10.0.0.22";
     port = 18011;

@@ -44,14 +44,6 @@ let
         "/state/collectors"
       ];
     };
-    "agent-local" = {
-      sources = [ "/state/agent/local" ];
-      excludes = [
-        "/state/agent/local/.local/share/mise"
-        "/state/agent/local/.cache"
-        "/state/agent/local/.local/state/mise"
-      ];
-    };
   };
 
   mkSnapshotScript =

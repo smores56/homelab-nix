@@ -1,6 +1,8 @@
-{ inputs, ... }:
+{ config, inputs, ... }:
 let
   inherit (inputs.nixpkgs) lib;
+
+  commonModule = config.flake.modules.nixos.agent-common;
 
   configText =
     cfg:
@@ -452,11 +454,270 @@ let
   start = startText cfg cfg.package;
 in
 {
+  guests.agent-assistant = {
+    address = "10.0.0.21";
+    port = 49376;
+    domain = null;
+    mem = 2304;
+    vcpu = 2;
+    user = null;
+    group = null;
+    hostModule = {
+      homelab.storage.stateDirs = [
+        {
+          path = "/var/lib/state/agent/local";
+          mode = "0750";
+          user = "967";
+          group = "967";
+        }
+        {
+          path = "/var/lib/state/agent/local/email";
+          mode = "0750";
+          user = "967";
+          group = "967";
+        }
+        {
+          path = "/var/lib/state/agent/local/calendar";
+          mode = "0750";
+          user = "967";
+          group = "967";
+        }
+      ];
+      homelab.backups.jobs.agent-local = {
+        sources = [ "/state/agent/local" ];
+        excludes = [
+          "/state/agent/local/.local/share/mise"
+          "/state/agent/local/.cache"
+          "/state/agent/local/.local/state/mise"
+        ];
+      };
+      homelab.guestNetwork.mesh = [
+        {
+          from = "agent-assistant";
+          to = "agent-gateway";
+          ports = [
+            18011
+            18012
+          ];
+        }
+        {
+          from = "agent-assistant";
+          to = "inference";
+          ports = [ 8080 ];
+        }
+      ];
+      homelab.tailscaleServe.routes = [
+        {
+          service = "svc:assistant";
+          target = "http://10.0.0.21:49376";
+        }
+      ];
+    };
+    module =
+      { ... }:
+      {
+        imports = [ assistantModule commonModule ];
+        microvm.shares = [
+          {
+            proto = "virtiofs";
+            tag = "state";
+            source = "/var/lib/state/agent/local";
+            mountPoint = "/var/lib/state/agent/local";
+          }
+          {
+            proto = "virtiofs";
+            tag = "files";
+            source = "/var/srv/files";
+            mountPoint = "/srv/files";
+            readOnly = true;
+          }
+          {
+            proto = "virtiofs";
+            tag = "todos";
+            source = "/var/srv/files/todos";
+            mountPoint = "/srv/files/todos";
+          }
+          {
+            proto = "virtiofs";
+            tag = "notes";
+            source = "/var/srv/files/notes";
+            mountPoint = "/srv/files/notes";
+          }
+          {
+            proto = "virtiofs";
+            tag = "photos";
+            source = "/var/srv/photos";
+            mountPoint = "/srv/photos";
+            readOnly = true;
+          }
+          {
+            proto = "virtiofs";
+            tag = "music";
+            source = "/var/srv/music";
+            mountPoint = "/srv/music";
+            readOnly = true;
+          }
+          {
+            proto = "virtiofs";
+            tag = "books";
+            source = "/var/srv/books";
+            mountPoint = "/srv/books";
+            readOnly = true;
+          }
+          {
+            proto = "virtiofs";
+            tag = "email";
+            source = "/var/srv/email";
+            mountPoint = "/var/lib/state/agent/local/email";
+            readOnly = true;
+          }
+          {
+            proto = "virtiofs";
+            tag = "calendar";
+            source = "/var/srv/calendar";
+            mountPoint = "/var/lib/state/agent/local/calendar";
+            readOnly = true;
+          }
+          {
+            proto = "virtiofs";
+            tag = "finance";
+            source = "/var/srv/finance";
+            mountPoint = "/srv/finance";
+            readOnly = true;
+          }
+          {
+            proto = "virtiofs";
+            tag = "history";
+            source = "/var/srv/history";
+            mountPoint = "/srv/history";
+            readOnly = true;
+          }
+          {
+            proto = "virtiofs";
+            tag = "sdlc";
+            source = "/var/srv/sdlc";
+            mountPoint = "/srv/sdlc";
+            readOnly = true;
+          }
+        ];
+      };
+    credentials.password = {
+      credential = "OPENCODE_SERVER_PASSWORD";
+      sopsFile = ../../secrets/smortress/agent-assistant.yaml;
+      key = "agent-assistant-password";
+      format = "yaml";
+    };
+  };
+
   flake.modules.nixos.agent-assistant = assistantModule;
 
   perSystem = { pkgs, ... }:
     let
       pkg = pkgs.callPackage ../../packages/assistant-automation/package.nix { };
+      guestCfg = inputs.self.nixosConfigurations.agent-assistant.config;
+      hostCfg = inputs.self.nixosConfigurations.smortress.config;
+      ifaceFor = name:
+        (builtins.head inputs.self.nixosConfigurations.${name}.config.microvm.interfaces).id;
+      addressFor = name:
+        lib.head (
+          lib.splitString "/" (
+            builtins.head inputs.self.nixosConfigurations.${name}.config.systemd.network.networks."10-guest".address
+          )
+        );
+      meshRule = from: to: ports:
+        ''iifname "${ifaceFor from}" ip saddr ${addressFor from} ip daddr ${addressFor to} tcp dport { ${lib.concatMapStringsSep ", " toString ports} } accept'';
+      hostSecret = hostCfg.sops.secrets."agent-assistant-password";
+      backupExcludes = [
+        "/state/agent/local/.local/share/mise"
+        "/state/agent/local/.cache"
+        "/state/agent/local/.local/state/mise"
+      ];
+      expectedShares = [
+        {
+          proto = "virtiofs";
+          tag = "state";
+          source = "/var/lib/state/agent/local";
+          mountPoint = "/var/lib/state/agent/local";
+          readOnly = false;
+        }
+        {
+          proto = "virtiofs";
+          tag = "files";
+          source = "/var/srv/files";
+          mountPoint = "/srv/files";
+          readOnly = true;
+        }
+        {
+          proto = "virtiofs";
+          tag = "todos";
+          source = "/var/srv/files/todos";
+          mountPoint = "/srv/files/todos";
+          readOnly = false;
+        }
+        {
+          proto = "virtiofs";
+          tag = "notes";
+          source = "/var/srv/files/notes";
+          mountPoint = "/srv/files/notes";
+          readOnly = false;
+        }
+        {
+          proto = "virtiofs";
+          tag = "photos";
+          source = "/var/srv/photos";
+          mountPoint = "/srv/photos";
+          readOnly = true;
+        }
+        {
+          proto = "virtiofs";
+          tag = "music";
+          source = "/var/srv/music";
+          mountPoint = "/srv/music";
+          readOnly = true;
+        }
+        {
+          proto = "virtiofs";
+          tag = "books";
+          source = "/var/srv/books";
+          mountPoint = "/srv/books";
+          readOnly = true;
+        }
+        {
+          proto = "virtiofs";
+          tag = "email";
+          source = "/var/srv/email";
+          mountPoint = "/var/lib/state/agent/local/email";
+          readOnly = true;
+        }
+        {
+          proto = "virtiofs";
+          tag = "calendar";
+          source = "/var/srv/calendar";
+          mountPoint = "/var/lib/state/agent/local/calendar";
+          readOnly = true;
+        }
+        {
+          proto = "virtiofs";
+          tag = "finance";
+          source = "/var/srv/finance";
+          mountPoint = "/srv/finance";
+          readOnly = true;
+        }
+        {
+          proto = "virtiofs";
+          tag = "history";
+          source = "/var/srv/history";
+          mountPoint = "/srv/history";
+          readOnly = true;
+        }
+        {
+          proto = "virtiofs";
+          tag = "sdlc";
+          source = "/var/srv/sdlc";
+          mountPoint = "/srv/sdlc";
+          readOnly = true;
+        }
+      ];
       ok =
         lib.all (x: x) [
           (cfg.port == 49376)
@@ -505,6 +766,35 @@ in
           (lib.hasInfix "install -m 0444" (prepareText pkgs cfg))
           (lib.hasInfix "TODO_DIR=/srv/files/todos" (todoConfText cfg))
           (lib.hasInfix "assistant-todo.conf" (prepareText pkgs cfg))
+          (guestCfg.microvm.credentialFiles.OPENCODE_SERVER_PASSWORD == "/run/secrets/agent-assistant-password")
+          (lib.all (host: lib.hasInfix host guestCfg.networking.extraHosts) [
+            "10.0.0.22 agent-gateway"
+            "10.0.0.23 agent-browser"
+            "10.0.0.24 inference"
+            "10.0.0.50 warpgate"
+          ])
+          (map (s: {
+            inherit (s) proto tag source mountPoint readOnly;
+          }) guestCfg.microvm.shares == expectedShares)
+          (!lib.any (
+            s: lib.hasInfix "Documents" s.source || lib.hasInfix "Documents" s.mountPoint
+          ) guestCfg.microvm.shares)
+          (lib.elem "d /var/lib/state/agent/local 0750 967 967 -" hostCfg.systemd.tmpfiles.rules)
+          (lib.elem "d /var/lib/state/agent/local/email 0750 967 967 -" hostCfg.systemd.tmpfiles.rules)
+          (lib.elem "d /var/lib/state/agent/local/calendar 0750 967 967 -" hostCfg.systemd.tmpfiles.rules)
+          (hostCfg.services.restic.backups.agent-local-r2.paths == [ "/state/agent/local" ])
+          (lib.all (exclude: lib.elem exclude hostCfg.services.restic.backups.agent-local-r2.exclude) backupExcludes)
+          (lib.all (rule: lib.hasInfix rule hostCfg.networking.firewall.extraForwardRules) [
+            (meshRule "agent-assistant" "agent-gateway" [ 18011 18012 ])
+            (meshRule "agent-assistant" "inference" [ 8080 ])
+          ])
+          (lib.any (r: r.service == "svc:assistant" && r.target == "http://10.0.0.21:49376") hostCfg.homelab.tailscaleServe.routes)
+          (hostSecret.key == "agent-assistant-password")
+          (hostSecret.format == "yaml")
+          (hostSecret.owner == "microvm")
+          (hostSecret.mode == "0400")
+          (hostSecret.restartUnits == [ "microvm@agent-assistant.service" ])
+          (lib.hasSuffix "secrets/smortress/agent-assistant.yaml" (toString hostSecret.sopsFile))
         ];
     in
     {
