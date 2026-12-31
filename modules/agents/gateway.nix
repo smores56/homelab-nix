@@ -4,6 +4,16 @@ let
 
   commonModule = config.flake.modules.nixos.agent-common;
 
+  agentGatewaySecretsFile = ../../secrets/smortress/agent-gateway.yaml;
+  # The CA key is seeded into SOPS after this lands; declaring it before it
+  # exists would fail global SOPS validation.
+  sopsYamlHasKey =
+    key:
+    lib.any (
+      line: lib.hasPrefix "${key}:" (lib.removeSuffix "\r" line)
+    ) (lib.splitString "\n" (builtins.readFile agentGatewaySecretsFile));
+  brokerCaKeyPresent = sopsYamlHasKey "agent-github-broker-ca-key";
+
   assistantToolNames = [
     "immich_album_list"
     "immich_album_create"
@@ -121,13 +131,39 @@ let
         mcp.host = "http://${cfg.upstreamListenAddress}:${toString cfg.tinyfishPort}/mcp";
         policies.backendAuth = backendAuth "Authorization" "Bearer " "__TINYFISH_API_KEY_FILE__";
       };
+      githubApiRoute = {
+        gateways = [ "githubBroker" ];
+        hostnames = [ "api.github.com" ];
+        backends = [
+          {
+            host = "api.github.com:443";
+            policies = {
+              backendTLS.hostname = "api.github.com";
+              requestHeaderModifier.set.Host = "api.github.com";
+              backendAuth = backendAuth "Authorization" "Bearer " "__GITHUB_TOKEN_FILE__";
+            };
+          }
+        ];
+      };
     in
     {
       config = disabledAdmin;
-      gateways.mcp = {
-        port = cfg.mcpPort;
-        bindAddress = cfg.listenAddress;
+      gateways = {
+        mcp = {
+          port = cfg.mcpPort;
+          bindAddress = cfg.listenAddress;
+        };
+        githubBroker = {
+          port = cfg.githubBrokerPort;
+          bindAddress = "0.0.0.0";
+          tls = {
+            mode = "dynamicCa";
+            cert = "${./files/gateway/github-broker-ca.pem}";
+            key = "__GITHUB_CA_KEY_FILE__";
+          };
+        };
       };
+      routes = [ githubApiRoute ];
       mcp = {
         gateways = [ "mcp" ];
         prefixMode = "never";
@@ -233,6 +269,7 @@ let
       sed \
         -e "s|__IMMICH_API_KEY_FILE__|$credentials/${cfg.immichApiKeyCredential}|g" \
         -e "s|__GITHUB_TOKEN_FILE__|$credentials/${cfg.githubTokenCredential}|g" \
+        -e "s|__GITHUB_CA_KEY_FILE__|$credentials/${cfg.githubBrokerCaKeyCredential}|g" \
         -e "s|__TINYFISH_API_KEY_FILE__|$credentials/${cfg.tinyfishApiKeyCredential}|g" \
         ${template} > "$config"
       exec ${lib.getExe cfg.package} --file "$config"
@@ -336,6 +373,12 @@ let
           description = "Internal GitHub MCP upstream port.";
         };
 
+        githubBrokerPort = lib.mkOption {
+          type = lib.types.port;
+          default = 443;
+          description = "GitHub ingress broker HTTPS port.";
+        };
+
         tinyfishPort = lib.mkOption {
           type = lib.types.port;
           default = 18017;
@@ -384,6 +427,12 @@ let
           description = "Systemd credential name for the coding GitHub token.";
         };
 
+        githubBrokerCaKeyCredential = lib.mkOption {
+          type = lib.types.str;
+          default = "AGENT_GITHUB_BROKER_CA_KEY";
+          description = "Systemd credential name for the GitHub ingress broker CA private key.";
+        };
+
         tinyfishApiKeyCredential = lib.mkOption {
           type = lib.types.str;
           default = "AGENT_TINYFISH_API_KEY";
@@ -413,6 +462,7 @@ let
         networking.firewall.allowedTCPPorts = [
           cfg.mcpPort
           cfg.proxyPort
+          cfg.githubBrokerPort
         ];
 
         systemd.services.agentgateway = {
@@ -424,10 +474,13 @@ let
             ExecStart = "${brokerStart}/bin/agentgateway-broker-start";
             RuntimeDirectory = "agentgateway";
             RuntimeDirectoryMode = "0700";
+            CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+            AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
             ImportCredential = [
               cfg.immichApiKeyCredential
               cfg.githubTokenCredential
               cfg.tinyfishApiKeyCredential
+              cfg.githubBrokerCaKeyCredential
             ];
           };
         };
@@ -464,6 +517,20 @@ let
   broker = mkBrokerConfig cfg;
   egress = mkEgressConfig cfg;
   yaml = lib.generators.toYAML { };
+  brokerCa = ./files/gateway/github-broker-ca.pem;
+  apiRoute = lib.findFirst (
+    r: r.gateways == [ "githubBroker" ] && r.hostnames == [ "api.github.com" ]
+  ) null broker.routes;
+  apiBackend =
+    if apiRoute == null then
+      {
+        host = "";
+        policies = { };
+      }
+    else
+      builtins.head apiRoute.backends;
+  apiBackendAuth =
+    if apiRoute == null then { } else apiBackend.policies.backendAuth or { };
 in
 {
   guests.agent-gateway = {
@@ -490,26 +557,35 @@ in
           commonModule
         ];
       };
-    credentials = {
-      coding-github-token = {
-        credential = "AGENT_CODING_GITHUB_TOKEN";
-        sopsFile = ../../secrets/smortress/agent-gateway.yaml;
-        key = "agent-coding-github-token";
-        format = "yaml";
+    credentials =
+      {
+        coding-github-token = {
+          credential = "AGENT_CODING_GITHUB_TOKEN";
+          sopsFile = agentGatewaySecretsFile;
+          key = "agent-coding-github-token";
+          format = "yaml";
+        };
+        immich-api-key = {
+          credential = "AGENT_IMMICH_API_KEY";
+          sopsFile = agentGatewaySecretsFile;
+          key = "agent-immich-api-key";
+          format = "yaml";
+        };
+        tinyfish-api-key = {
+          credential = "AGENT_TINYFISH_API_KEY";
+          sopsFile = agentGatewaySecretsFile;
+          key = "agent-tinyfish-api-key";
+          format = "yaml";
+        };
+      }
+      // lib.optionalAttrs brokerCaKeyPresent {
+        github-broker-ca-key = {
+          credential = "AGENT_GITHUB_BROKER_CA_KEY";
+          sopsFile = agentGatewaySecretsFile;
+          key = "agent-github-broker-ca-key";
+          format = "yaml";
+        };
       };
-      immich-api-key = {
-        credential = "AGENT_IMMICH_API_KEY";
-        sopsFile = ../../secrets/smortress/agent-gateway.yaml;
-        key = "agent-immich-api-key";
-        format = "yaml";
-      };
-      tinyfish-api-key = {
-        credential = "AGENT_TINYFISH_API_KEY";
-        sopsFile = ../../secrets/smortress/agent-gateway.yaml;
-        key = "agent-tinyfish-api-key";
-        format = "yaml";
-      };
-    };
   };
 
   flake.modules.nixos.agent-gateway = gatewayModule;
@@ -519,6 +595,41 @@ in
       pkg = pkgs.callPackage ../../packages/agentgateway/package.nix { };
       guestCfg = inputs.self.nixosConfigurations.agent-gateway.config;
       hostCfg = inputs.self.nixosConfigurations.smortress.config;
+      authCheckPort = 38181;
+      backendPort = 38182;
+      authCheckScript = pkgs.writeText "agentgateway-auth-check.py" ''
+        import http.server, json, sys
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps(self.headers.get_all("Authorization") or []).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            def log_message(self, *args):
+                pass
+        http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+      '';
+      authCheckConfig = pkgs.writeText "agentgateway-auth-check.yaml" (yaml {
+        config = disabledAdmin;
+        gateways.authCheck = {
+          port = authCheckPort;
+          bindAddress = "127.0.0.1";
+        };
+        routes = [
+          {
+            gateways = [ "authCheck" ];
+            hostnames = [ "api.test.invalid" ];
+            backends = [
+              {
+                host = "127.0.0.1:${toString backendPort}";
+                policies.backendAuth = apiBackendAuth;
+              }
+            ];
+          }
+        ];
+      });
       ifaceFor = name:
         (builtins.head inputs.self.nixosConfigurations.${name}.config.microvm.interfaces).id;
       addressFor = name:
@@ -546,6 +657,39 @@ in
           key = "agent-tinyfish-api-key";
         };
       };
+      expectedCredentialFileNames =
+        [
+          "AGENT_CODING_GITHUB_TOKEN"
+          "AGENT_IMMICH_API_KEY"
+          "AGENT_TINYFISH_API_KEY"
+        ]
+        ++ lib.optionals brokerCaKeyPresent [ "AGENT_GITHUB_BROKER_CA_KEY" ];
+      expectedSopsSecretNames =
+        [
+          "agent-gateway-coding-github-token"
+          "agent-gateway-immich-api-key"
+          "agent-gateway-tinyfish-api-key"
+        ]
+        ++ lib.optionals brokerCaKeyPresent [ "agent-gateway-github-broker-ca-key" ];
+      caSecretOk =
+        if brokerCaKeyPresent then
+          builtins.hasAttr "agent-gateway-github-broker-ca-key" hostCfg.sops.secrets
+          && hostCfg.sops.secrets."agent-gateway-github-broker-ca-key".key == "agent-github-broker-ca-key"
+          && hostCfg.sops.secrets."agent-gateway-github-broker-ca-key".format == "yaml"
+          && hostCfg.sops.secrets."agent-gateway-github-broker-ca-key".owner == "microvm"
+          && hostCfg.sops.secrets."agent-gateway-github-broker-ca-key".mode == "0400"
+          && hostCfg.sops.secrets."agent-gateway-github-broker-ca-key".restartUnits == [ "microvm@agent-gateway.service" ]
+          && lib.hasSuffix "secrets/smortress/agent-gateway.yaml" (
+            toString hostCfg.sops.secrets."agent-gateway-github-broker-ca-key".sopsFile
+          )
+        else
+          !(builtins.hasAttr "agent-gateway-github-broker-ca-key" hostCfg.sops.secrets);
+      caCredentialOk =
+        if brokerCaKeyPresent then
+          builtins.hasAttr "AGENT_GITHUB_BROKER_CA_KEY" credentialFiles
+          && credentialFiles.AGENT_GITHUB_BROKER_CA_KEY == "/run/secrets/agent-gateway-github-broker-ca-key"
+        else
+          !(builtins.hasAttr "AGENT_GITHUB_BROKER_CA_KEY" credentialFiles);
       secretOk = attr:
         let
           name = "agent-gateway-${attr}";
@@ -566,6 +710,7 @@ in
           (cfg.mcpPort == 18011)
           (cfg.proxyPort == 18012)
           (cfg.githubPort == 18016)
+          (cfg.githubBrokerPort == 443)
           (cfg.tinyfishPort == 18017)
           (builtins.length broker.mcp.endpoints == 2)
           ((builtins.head broker.mcp.endpoints).path == "/assistant/mcp")
@@ -588,24 +733,55 @@ in
           (lib.any (r: r.allow == ''mcp.tool.name == "push_files"'') (builtins.elemAt broker.mcp.endpoints 1).policies.mcpAuthorization.rules)
           (lib.hasInfix "__IMMICH_API_KEY_FILE__" (builtins.toJSON broker))
           (lib.hasInfix "__GITHUB_TOKEN_FILE__" (builtins.toJSON broker))
+          (lib.hasInfix "__GITHUB_CA_KEY_FILE__" (builtins.toJSON broker))
           (lib.hasInfix "__TINYFISH_API_KEY_FILE__" (builtins.toJSON broker))
           (broker.gateways.mcp.bindAddress == "0.0.0.0")
           (broker.gateways.mcp.port == 18011)
+          (broker.gateways.githubBroker.bindAddress == "0.0.0.0")
+          (broker.gateways.githubBroker.port == 443)
+          (broker.gateways.githubBroker.tls.mode == "dynamicCa")
+          (broker.gateways.githubBroker.tls.cert == "${brokerCa}")
+          (broker.gateways.githubBroker.tls.key == "__GITHUB_CA_KEY_FILE__")
+          (apiRoute != null)
+          (apiRoute != null && !(builtins.hasAttr "matches" apiRoute))
+          (apiBackend.host == "api.github.com:443")
+          (apiBackend.policies.backendTLS.hostname == "api.github.com")
+          (apiBackend.policies.requestHeaderModifier.set.Host == "api.github.com")
+          (apiBackendAuth.credentials == [
+            {
+              location.header = {
+                name = "Authorization";
+                prefix = "Bearer ";
+              };
+              key.file = "__GITHUB_TOKEN_FILE__";
+            }
+          ])
+          (!(builtins.hasAttr "Authorization" apiBackend.policies.requestHeaderModifier.set))
           (egress.frontendPolicies.connect.mode == "route")
           (egress.gateways.egress.bindAddress == "0.0.0.0")
           (egress.gateways.github.bindAddress == "127.0.0.1")
           (egress.gateways.tinyfish.bindAddress == "127.0.0.1")
           (lib.any (r: r.backends == [ { host = "api.githubcopilot.com:443"; policies = { backendTLS.hostname = "api.githubcopilot.com"; requestHeaderModifier.set.Host = "api.githubcopilot.com"; }; } ]) egress.routes)
           (lib.any (r: r.hostnames == [ "accounts.firefox.com" ]) egress.routes)
+          (gateway.systemd.services.agentgateway.serviceConfig.CapabilityBoundingSet == [ "CAP_NET_BIND_SERVICE" ])
+          (gateway.systemd.services.agentgateway.serviceConfig.AmbientCapabilities == [ "CAP_NET_BIND_SERVICE" ])
+          (gateway.systemd.services.agentgateway-egress.serviceConfig.CapabilityBoundingSet == [ "" ])
+          (gateway.systemd.services.agentgateway-egress.serviceConfig.AmbientCapabilities == [ "" ])
           (gateway.systemd.services.agentgateway.serviceConfig.ImportCredential == [
             "AGENT_IMMICH_API_KEY"
             "AGENT_CODING_GITHUB_TOKEN"
             "AGENT_TINYFISH_API_KEY"
+            "AGENT_GITHUB_BROKER_CA_KEY"
           ])
+          (!(builtins.hasAttr "ImportCredential" gateway.systemd.services.agentgateway-egress.serviceConfig))
           (gateway.systemd.services.agentgateway-egress.serviceConfig ? ExecStart)
           (lib.elem 18011 gateway.networking.firewall.allowedTCPPorts)
           (lib.elem 18012 gateway.networking.firewall.allowedTCPPorts)
+          (lib.elem 443 gateway.networking.firewall.allowedTCPPorts)
           (!lib.hasInfix "/run/secrets" (builtins.toJSON broker))
+          (hostCfg.sops.validateSopsFiles == true)
+          caSecretOk
+          caCredentialOk
           (lib.elem "agent-gateway" hostCfg.homelab.guestNetwork.egress)
           (lib.any (
             m: m.from == "agent-gateway" && m.to == "immich" && m.ports == [ 2283 ]
@@ -618,6 +794,16 @@ in
           (lib.hasInfix (meshRule "collectors" "agent-gateway" [ 18012 ]) hostCfg.networking.firewall.extraForwardRules)
           (lib.all secretOk (builtins.attrNames expectedCredentials))
           (lib.all credentialOk (builtins.attrNames expectedCredentials))
+          (
+            builtins.sort builtins.lessThan (builtins.attrNames credentialFiles)
+            == builtins.sort builtins.lessThan expectedCredentialFileNames
+          )
+          (
+            builtins.sort builtins.lessThan (
+              builtins.filter (name: lib.hasPrefix "agent-gateway-" name) (builtins.attrNames hostCfg.sops.secrets)
+            )
+            == builtins.sort builtins.lessThan expectedSopsSecretNames
+          )
         ];
     in
     {
@@ -631,6 +817,9 @@ in
           pkgs.coreutils
           pkgs.gnused
           pkgs.gnugrep
+          pkgs.curl
+          pkgs.openssl
+          pkgs.python3
         ];
       } ''
         set -euo pipefail
@@ -639,7 +828,11 @@ in
         ${pkg}/bin/agentgateway --validate-only --file ${
           (pkgs.formats.yaml { }).generate "egress.yaml" (mkEgressConfig gateway.homelab.agents.gateway)
         }
-        printf 'fake-key\n' > key
+        ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -nodes \
+          -keyout ca.key -out ca.crt -days 1 \
+          -subj "/CN=agent-github-broker-test-ca" \
+          -addext "basicConstraints=critical,CA:TRUE" >/dev/null 2>&1
+        printf 'fake-key' > key
         mkdir -p creds
         cp key creds/AGENT_IMMICH_API_KEY
         cp key creds/AGENT_CODING_GITHUB_TOKEN
@@ -648,10 +841,35 @@ in
           -e "s|__IMMICH_API_KEY_FILE__|$PWD/creds/AGENT_IMMICH_API_KEY|g" \
           -e "s|__GITHUB_TOKEN_FILE__|$PWD/creds/AGENT_CODING_GITHUB_TOKEN|g" \
           -e "s|__TINYFISH_API_KEY_FILE__|$PWD/creds/AGENT_TINYFISH_API_KEY|g" \
+          -e "s|__GITHUB_CA_KEY_FILE__|$PWD/ca.key|g" \
+          -e "s|${brokerCa}|$PWD/ca.crt|g" \
           ${
             (pkgs.formats.yaml { }).generate "broker.yaml" (mkBrokerConfig gateway.homelab.agents.gateway)
           } > broker.yaml
         ${pkg}/bin/agentgateway --validate-only --file broker.yaml
+        sed \
+          -e "s|__GITHUB_TOKEN_FILE__|$PWD/creds/AGENT_CODING_GITHUB_TOKEN|g" \
+          ${authCheckConfig} > auth-check.yaml
+        ${pkgs.python3}/bin/python3 ${authCheckScript} ${toString backendPort} > backend.log 2>&1 &
+        backend_pid=$!
+        ${pkg}/bin/agentgateway --file auth-check.yaml > auth-gateway.log 2>&1 &
+        gateway_pid=$!
+        trap 'kill "$gateway_pid" "$backend_pid" 2>/dev/null || true' EXIT
+        response=""
+        for _ in $(seq 1 50); do
+          response=$(curl -sS --max-time 1 \
+            -H "Host: api.test.invalid" \
+            -H "Authorization: Bearer client-dummy" \
+            http://127.0.0.1:${toString authCheckPort}/probe 2>/dev/null || true)
+          if [ "$response" = '["Bearer fake-key"]' ]; then
+            break
+          fi
+          sleep 0.1
+        done
+        if [ "$response" != '["Bearer fake-key"]' ]; then
+          cat backend.log auth-gateway.log || true
+          exit 1
+        fi
         touch $out
       '';
     };

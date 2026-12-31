@@ -4,6 +4,14 @@ let
 
   commonModule = config.flake.modules.nixos.agent-common;
 
+  brokerCaFile = ./files/gateway/github-broker-ca.pem;
+
+  mkCaBundle =
+    pkgs:
+    pkgs.runCommand "agent-coding-ca-bundle.crt" { } ''
+      cat ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt ${brokerCaFile} > "$out"
+    '';
+
   configText = gatewayMcpUrl:
     lib.replaceStrings
       [ "@AGENT_TOOLS_URL@" ]
@@ -113,10 +121,12 @@ let
         http_proxy = cfg.egressProxy;
       };
       noProxy = lib.concatStringsSep "," cfg.noProxy;
+      caBundle = mkCaBundle pkgs;
       runtimePackages = [
         cfg.package
         pkgs.agent-browser
         pkgs.git
+        pkgs.gh
         pkgs.openssh
         pkgs.ripgrep
         pkgs.jq
@@ -218,8 +228,15 @@ let
             "agent-browser"
             "10.0.0.23"
             "inference"
+            "api.github.com"
           ];
           description = "Proxy bypass list for local gateway, browser and model hosts.";
+        };
+
+        githubBrokerHosts = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ "api.github.com" ];
+          description = "Gateway-owned GitHub hostnames mapped to agent-gateway in /etc/hosts.";
         };
 
         browserCdpUrl = lib.mkOption {
@@ -256,6 +273,9 @@ let
       config = lib.mkIf cfg.enable {
         networking.firewall.allowedTCPPorts = [ cfg.port ];
 
+        networking.extraHosts = lib.concatMapStrings (host: "10.0.0.22 ${host}\n") cfg.githubBrokerHosts;
+        security.pki.certificateFiles = [ brokerCaFile ];
+
         users.users.${cfg.user} = lib.mkIf cfg.createUser {
           isSystemUser = true;
           uid = cfg.uid;
@@ -290,7 +310,11 @@ let
               TERM = "xterm-256color";
               TZ = "America/New_York";
               AGENT_BROWSER_CDP = cfg.browserCdpUrl;
-              SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+              GH_TOKEN = "brokered";
+              GIT_TERMINAL_PROMPT = "0";
+              SSL_CERT_FILE = "${caBundle}";
+              GIT_SSL_CAINFO = "${caBundle}";
+              CURL_CA_BUNDLE = "${caBundle}";
             }
             // proxyEnv
             // {
@@ -392,6 +416,7 @@ in
           ports = [
             18011
             18012
+            443
           ];
         }
         {
@@ -463,6 +488,7 @@ in
       meshRule = from: to: ports:
         ''iifname "${ifaceFor from}" ip saddr ${addressFor from} ip daddr ${addressFor to} tcp dport { ${lib.concatMapStringsSep ", " toString ports} } accept'';
       hostSecret = hostCfg.sops.secrets."agent-coding-password";
+      caBundle = mkCaBundle pkgs;
       backupExcludes = [
         "/state/agent/coding/.local/share/mise"
         "/state/agent/coding/.cache"
@@ -489,11 +515,21 @@ in
             "OPENCODE_SERVER_PASSWORD"
           ])
           (coding.systemd.services.opencode-coding.environment.AGENT_BROWSER_CDP == "http://10.0.0.23:9222")
+          (coding.systemd.services.opencode-coding.environment.GH_TOKEN == "brokered")
+          (coding.systemd.services.opencode-coding.environment.GIT_TERMINAL_PROMPT == "0")
+          (coding.systemd.services.opencode-coding.environment.SSL_CERT_FILE == "${caBundle}")
+          (coding.systemd.services.opencode-coding.environment.GIT_SSL_CAINFO == "${caBundle}")
+          (coding.systemd.services.opencode-coding.environment.CURL_CA_BUNDLE == "${caBundle}")
           (coding.systemd.services.opencode-coding.environment.HTTPS_PROXY == "http://agent-gateway:18012")
           (lib.hasInfix "agent-browser" coding.systemd.services.opencode-coding.environment.NO_PROXY)
           (lib.hasInfix "10.0.0.23" coding.systemd.services.opencode-coding.environment.NO_PROXY)
+          (lib.hasInfix "api.github.com" coding.systemd.services.opencode-coding.environment.NO_PROXY)
+          (lib.elem "api.github.com" cfg.noProxy)
+          (cfg.githubBrokerHosts == [ "api.github.com" ])
           (lib.any (p: lib.hasPrefix "bash" (p.pname or "")) coding.systemd.services.opencode-coding.path)
           (lib.any (p: (p.pname or "") == "agent-browser") coding.systemd.services.opencode-coding.path)
+          (lib.any (p: (p.pname or "") == "gh") coding.systemd.services.opencode-coding.path)
+          (lib.any (p: lib.hasSuffix "github-broker-ca.pem" (toString p)) coding.security.pki.certificateFiles)
           (lib.elem 49374 coding.networking.firewall.allowedTCPPorts)
           (lib.elem "/var/lib/state/agent/coding" coding.systemd.services.opencode-coding.unitConfig.RequiresMountsFor)
           (lib.hasInfix "HostName access.test" (sshConfigText cfg))
@@ -503,21 +539,35 @@ in
           (lib.hasInfix "http://gateway.test:18011/coding/mcp" agents)
           (!lib.hasInfix "http://agent-gateway:18011/coding/mcp" agents)
           (credentialFiles.OPENCODE_SERVER_PASSWORD == "/run/secrets/agent-coding-password")
+          (builtins.attrNames credentialFiles == [ "OPENCODE_SERVER_PASSWORD" ])
+          (!(builtins.hasAttr "AGENT_CODING_GITHUB_TOKEN" credentialFiles))
+          (!(builtins.hasAttr "AGENT_GITHUB_BROKER_CA_KEY" credentialFiles))
+          (!lib.hasInfix "BEGIN PRIVATE KEY" (builtins.toJSON credentialFiles))
+          (!lib.hasInfix "AGENT_CODING_GITHUB_TOKEN" (builtins.toJSON coding.systemd.services.opencode-coding.environment))
+          (!lib.hasInfix "AGENT_GITHUB_BROKER_CA_KEY" (builtins.toJSON coding.systemd.services.opencode-coding.environment))
+          (!lib.hasInfix "agent-github-broker-ca-key" (builtins.toJSON coding.systemd.services.opencode-coding.environment))
           (lib.all (host: lib.hasInfix host guestCfg.networking.extraHosts) [
             "10.0.0.22 agent-gateway"
             "10.0.0.23 agent-browser"
             "10.0.0.24 inference"
             "10.0.0.50 warpgate"
+            "10.0.0.22 api.github.com"
           ])
           (lib.elem "d /var/lib/state/agent/coding 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules)
           (hostCfg.services.restic.backups.agent-coding-r2.paths == [ "/state/agent/coding" ])
           (lib.all (exclude: lib.elem exclude hostCfg.services.restic.backups.agent-coding-r2.exclude) backupExcludes)
           (lib.all (rule: lib.hasInfix rule hostCfg.networking.firewall.extraForwardRules) [
-            (meshRule "agent-coding" "agent-gateway" [ 18011 18012 ])
+            (meshRule "agent-coding" "agent-gateway" [ 18011 18012 443 ])
             (meshRule "agent-coding" "agent-browser" [ 9222 ])
             (meshRule "agent-coding" "inference" [ 8080 ])
             (meshRule "agent-coding" "warpgate" [ 2222 ])
           ])
+          (lib.any (
+            m: m.from == "agent-coding" && m.to == "agent-gateway" && m.ports == [ 18011 18012 443 ]
+          ) hostCfg.homelab.guestNetwork.mesh)
+          (lib.all (
+            m: !(m.from != "agent-coding" && m.to == "agent-gateway" && lib.elem 443 m.ports)
+          ) hostCfg.homelab.guestNetwork.mesh)
           (lib.any (r: r.service == "svc:agent" && r.target == "http://10.0.0.20:49374") hostCfg.homelab.tailscaleServe.routes)
           (hostSecret.key == "agent-coding-password")
           (hostSecret.format == "yaml")
@@ -528,8 +578,16 @@ in
         ];
     in
     {
-      checks.agents-coding = pkgs.writeText "check-agents-coding" (
-        if ok then "ok\n" else throw "agents-coding check failed"
+      checks.agents-coding = pkgs.runCommand "check-agents-coding" { } (
+        if ok then
+          ''
+            set -euo pipefail
+            cat ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt ${brokerCaFile} > expected-bundle.crt
+            test "$(sha256sum < expected-bundle.crt)" = "$(sha256sum < ${caBundle})"
+            touch $out
+          ''
+        else
+          throw "agents-coding check failed"
       );
     };
 }
