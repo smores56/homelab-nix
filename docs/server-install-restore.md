@@ -49,15 +49,15 @@ endpoints, recovery-kit contents) stay outside this public repository.
   all-btrfs image in a local VM (install, unlock, subvolume mounts, one
   backup's snapshot create/cleanup, restore).
 - The SOPS creation rules include the smortress machine age recipient for
-  `secrets/smortress.yaml`, `secrets/cache.yaml`, and the shared
-  `secrets/common.yaml`. With an admin/YubiKey, run `sops updatekeys` on each
-  changed file, then **commit and push the re-encrypted ciphertext** to `main`
-  before installing or booting (ciphertext is safe to publish). Confirm each
-  file's SOPS metadata lists the `machine_smortress` age recipient from
-  `.sops.yaml` without printing decrypted values: `secrets/smortress.yaml` and
-  `secrets/cache.yaml` have three recipient stanzas each (admin, smortress
-  machine, YubiKey); `secrets/common.yaml` has five (admin, all three host
-  machines, YubiKey). Without this, sops-nix cannot decrypt on first boot.
+  every `secrets/smortress/*.yaml` file (including `cache.yaml`,
+  `github-capture.yaml`, and `github-webhook.yaml`) and include all three host
+  machines for the shared `secrets/common.yaml`. With an admin/YubiKey, run
+  `sops updatekeys` on each changed file, then **commit and push the
+  re-encrypted ciphertext** to `main` before installing or booting (ciphertext
+  is safe to publish). Confirm each file's SOPS metadata lists the
+  `machine_smortress` age recipient from `.sops.yaml` without printing
+  decrypted values; `secrets/common.yaml` lists admin, all three host machines
+  and YubiKey. Without this, sops-nix cannot decrypt on first boot.
   Keep the host's private age identity (the smortress machine key from the
   1Password SOPS entry) in the temporary copy and the recovery kit; never put
   it in the repo or Nix store.
@@ -170,9 +170,10 @@ r-x and masks out the named-user write entries.
    - Restore `$SRC/old-root/home/` into `/var/home/smores/` (owned
      `1001:1001`). The old and new Tailscale identities must never be online
      together; the old 980 is wiped before the new host first boots.
-   - Confirm all three SOPS files (`smortress.yaml`, `cache.yaml`, and
-     `common.yaml`) were re-encrypted, committed, and pushed with the machine
-     recipient before this first boot.
+   - Confirm every `secrets/smortress/*.yaml` file (including
+     `github-webhook.yaml` and `github-capture.yaml`) and `secrets/common.yaml`
+     were re-encrypted, committed, and pushed with the machine recipient
+     before this first boot.
 2. **Raw (`/var/srv`)** — copy `$SRC/raw/` into `/var/srv/`. All groups:
    `books`, `calendar`, `email`, `files`, `github`, `music`, `photos`,
    `wallpapers`, plus empty/new `finance`, `history`, `sdlc`. `/var/srv`
@@ -181,12 +182,20 @@ r-x and masks out the named-user write entries.
    `smores:smores` (uid/gid 1001 on smortress) 0750. `files`,
    `photos`, `books`, `music`, `email`, `calendar`, `finance`, `history`,
    `sdlc` carry the smores/assistant/coding ACL
-   (`u:smores:rwX,u:967:rX,u:1000:rwX` plus defaults), while `github` and
-   `wallpapers` do not. `files/todos` and `files/notes` add the coding rwX
-   ACL. The old `github` and `wallpapers` trees are owned by uid 1000; since
-   they have no ACLs, `chown -R 1001:1001 /var/srv/github /var/srv/wallpapers`
-   after the copy so the capture service and wallpapers guest (uid 1001) can
-   read them. Never recursively chown the ACL-bearing groups.
+   (`u:smores:rwX,u:967:rX,u:1000:rwX` plus defaults), `github` carries the
+   read-only mirror ACL (`u:smores:rwX,u:967:rX,u:1000:rX` plus defaults and
+   masks in the tmpfiles rule), and `wallpapers` has no ACL. `files/todos` and
+   `files/notes` add the coding rwX ACL. The old `github` and `wallpapers`
+   trees are owned by uid 1000; after the copy, `chown -R 1001:1001
+   /var/srv/github /var/srv/wallpapers` so the capture service and wallpapers
+   guest (uid 1001) own them. The boot `github-acl-repair.service`, capture,
+   and mirror-sync repairs then apply read-only `u:967`/`u:1000` entries
+   across the tree, leave `/var/srv/github` without default ACLs, and add
+   `u:github-mirror` read-only entries under `github/repositories` (including
+   traversal entries on `/var/srv/github` and `/var/srv/github/github` when
+   `repositories` exists, or across the whole tree when it is absent or a
+   symlink).
+   Never recursively chown the other ACL-bearing raw groups.
 3. **State (`/var/lib/state`)** — copy the live base from `$SRC/state/` into
    `/var/lib/state/`, excluding obsolete paths (`opdshelf`, old
    `agent/feeds`, `agent/media`, `.migrate` markers) unless the private
@@ -239,8 +248,9 @@ with the table above; fix only mismatches before starting services:
 agent/local`; `chown -R root:root beszel`; restore the root-owned parent
 modes for `/var/lib/state` (0751), `/var/lib/state/syncthing` (0755),
 `/var/lib/state/agent` (0755), `/var/lib/cache` (0755), and `/var/srv`
-(0751) after rsync. For raw, only the ACL-free `github` and `wallpapers`
-trees are recursively chowned to `1001:1001`; never blindly `chown` the
+(0751) after rsync. For raw, recursively chown the restored `github` and
+`wallpapers` trees to `1001:1001`; `github`'s read-only ACLs are re-applied by
+`github-acl-repair.service` after the chown. Never blindly `chown` the other
 ACL-bearing raw groups because POSIX ACLs are part of the access contract.
 
 ## First boot and verification
@@ -292,7 +302,11 @@ ACL-bearing raw groups because POSIX ACLs are part of the access contract.
    keys, encryption secret); agents (coding, assistant, gateway, browser,
    inference, collectors) with GPU passthrough proven by ten inference guest
    restarts and the console still usable; and Tailscale Serve routes including
-   `svc:cache`.
+   `svc:cache`, `svc:github-webhook`, and `svc:github-mirror`. Verify
+   `github-mirror-sync.service`, `github-acl-repair.service`,
+   `github-mirror-daemon.service`, and `github-repo-sync.timer`; the webhook
+   receiver and live push updates also require the owner rollout checklist in
+   `docs/architecture.md`.
 5. Run one backup job and verify its snapshot exists in the repository with
    real content (not an empty raw tree); confirm the transient btrfs snapshot
    directory under `/.snapshots` is gone after the unit finishes. Then
