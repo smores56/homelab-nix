@@ -585,7 +585,7 @@ in
             listenAddress = "0.0.0.0";
             sshPort = 2222;
             smortressTargetHost = "169.254.244.87";
-            agentPublicKeyFile = "/var/lib/state/warpgate/agent-keys/agent-coding.pub";
+            agentPublicKeyFile = "/var/lib/state/warpgate/agent-keys/coding.pub";
           };
           rootAccess.listenAddress = "0.0.0.0";
         };

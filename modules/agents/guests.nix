@@ -1,8 +1,9 @@
 { config, inputs, lib, ... }:
 let
-  codingModule = config.flake.modules.nixos.agent-coding;
   assistantModule = config.flake.modules.nixos.agent-assistant;
   gatewayModule = config.flake.modules.nixos.agent-gateway;
+  gatewayCredentialsModule = config.flake.modules.nixos.agent-gateway-credentials;
+  gatewayHostModule = config.flake.modules.nixos.agent-gateway-host;
   browserModule = config.flake.modules.nixos.agent-browser;
   inferenceModule = config.flake.modules.nixos.agent-inference;
   collectorsModule = config.flake.modules.nixos.agent-collectors;
@@ -15,40 +16,6 @@ let
   '';
 in
 {
-  guests.agent-coding = {
-    address = "10.0.0.20";
-    port = 49374;
-    domain = null;
-    mem = 2304;
-    vcpu = 2;
-    user = null;
-    group = null;
-    module =
-      { ... }:
-      {
-        imports = [ codingModule ];
-        networking.extraHosts = agentHosts;
-        microvm.credentialFiles = {
-          OPENCODE_SERVER_PASSWORD = "/run/secrets/agent-coding-password";
-        };
-        microvm.shares = [
-          {
-            proto = "virtiofs";
-            tag = "state";
-            source = "/var/lib/state/agent/coding";
-            mountPoint = "/var/lib/state/agent/coding";
-          }
-          {
-            proto = "virtiofs";
-            tag = "documents";
-            source = "/var/home/smores/Documents";
-            mountPoint = "/var/home/smores/Documents";
-          }
-        ];
-        homelab.agents.coding.warpgateHost = "warpgate";
-      };
-  };
-
   guests.agent-assistant = {
     address = "10.0.0.21";
     port = 49376;
@@ -158,6 +125,7 @@ in
     user = null;
     group = null;
     hostModule = {
+      imports = [ gatewayHostModule ];
       homelab.guestNetwork.mesh = [
         {
           from = "agent-gateway";
@@ -176,10 +144,12 @@ in
     module =
       { ... }:
       {
-        imports = [ gatewayModule ];
+        imports = [
+          gatewayModule
+          gatewayCredentialsModule
+        ];
         microvm.credentialFiles = {
           AGENT_IMMICH_API_KEY = "/run/secrets/agent-immich-api-key";
-          AGENT_CODING_GITHUB_TOKEN = "/run/secrets/agent-coding-github-token";
           AGENT_TINYFISH_API_KEY = "/run/secrets/agent-tinyfish-api-key";
         };
       };

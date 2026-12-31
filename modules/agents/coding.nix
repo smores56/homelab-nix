@@ -1,6 +1,8 @@
-{ inputs, ... }:
+{ config, inputs, ... }:
 let
   inherit (inputs.nixpkgs) lib;
+
+  commonModule = config.flake.modules.nixos.agent-common;
 
   configText = gatewayMcpUrl:
     lib.replaceStrings
@@ -358,10 +360,113 @@ let
   agents = agentsText cfg;
 in
 {
+  guests.agent-coding = {
+    address = "10.0.0.20";
+    port = 49374;
+    domain = null;
+    mem = 2304;
+    vcpu = 2;
+    user = null;
+    group = null;
+    hostModule = {
+      homelab.storage.stateDirs = [
+        {
+          path = "/var/lib/state/agent/coding";
+          mode = "0750";
+          user = "1000";
+          group = "1000";
+        }
+      ];
+      homelab.backups.jobs.agent-coding = {
+        sources = [ "/state/agent/coding" ];
+        excludes = [
+          "/state/agent/coding/.local/share/mise"
+          "/state/agent/coding/.cache"
+          "/state/agent/coding/.local/state/mise"
+        ];
+      };
+      homelab.guestNetwork.mesh = [
+        {
+          from = "agent-coding";
+          to = "agent-gateway";
+          ports = [
+            18011
+            18012
+          ];
+        }
+        {
+          from = "agent-coding";
+          to = "agent-browser";
+          ports = [ 9222 ];
+        }
+        {
+          from = "agent-coding";
+          to = "inference";
+          ports = [ 8080 ];
+        }
+        {
+          from = "agent-coding";
+          to = "warpgate";
+          ports = [ 2222 ];
+        }
+      ];
+      homelab.tailscaleServe.routes = [
+        {
+          service = "svc:agent";
+          target = "http://10.0.0.20:49374";
+        }
+      ];
+    };
+    module =
+      { ... }:
+      {
+        imports = [ codingModule commonModule ];
+        microvm.shares = [
+          {
+            proto = "virtiofs";
+            tag = "state";
+            source = "/var/lib/state/agent/coding";
+            mountPoint = "/var/lib/state/agent/coding";
+          }
+          {
+            proto = "virtiofs";
+            tag = "documents";
+            source = "/var/home/smores/Documents";
+            mountPoint = "/var/home/smores/Documents";
+          }
+        ];
+        homelab.agents.coding.warpgateHost = "warpgate";
+      };
+    credentials.password = {
+      credential = "OPENCODE_SERVER_PASSWORD";
+      sopsFile = ../../secrets/smortress/agent-coding.yaml;
+      key = "agent-coding-password";
+      format = "yaml";
+    };
+  };
+
   flake.modules.nixos.agent-coding = codingModule;
 
   perSystem = { pkgs, ... }:
     let
+      guestCfg = inputs.self.nixosConfigurations.agent-coding.config;
+      hostCfg = inputs.self.nixosConfigurations.smortress.config;
+      ifaceFor = name:
+        (builtins.head inputs.self.nixosConfigurations.${name}.config.microvm.interfaces).id;
+      addressFor = name:
+        lib.head (
+          lib.splitString "/" (
+            builtins.head inputs.self.nixosConfigurations.${name}.config.systemd.network.networks."10-guest".address
+          )
+        );
+      meshRule = from: to: ports:
+        ''iifname "${ifaceFor from}" ip saddr ${addressFor from} ip daddr ${addressFor to} tcp dport { ${lib.concatMapStringsSep ", " toString ports} } accept'';
+      hostSecret = hostCfg.sops.secrets."agent-coding-password";
+      backupExcludes = [
+        "/state/agent/coding/.local/share/mise"
+        "/state/agent/coding/.cache"
+        "/state/agent/coding/.local/state/mise"
+      ];
       ok =
         lib.all (x: x) [
           (cfg.port == 49374)
@@ -396,6 +501,29 @@ in
           (lib.hasInfix "IdentityFile ~/.ssh/id_ed25519_warpgate" (sshConfigText cfg))
           (lib.hasInfix "http://gateway.test:18011/coding/mcp" agents)
           (!lib.hasInfix "http://agent-gateway:18011/coding/mcp" agents)
+          (guestCfg.microvm.credentialFiles.OPENCODE_SERVER_PASSWORD == "/run/secrets/agent-coding-password")
+          (lib.all (host: lib.hasInfix host guestCfg.networking.extraHosts) [
+            "10.0.0.22 agent-gateway"
+            "10.0.0.23 agent-browser"
+            "10.0.0.24 inference"
+            "10.0.0.50 warpgate"
+          ])
+          (lib.elem "d /var/lib/state/agent/coding 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules)
+          (hostCfg.services.restic.backups.agent-coding-r2.paths == [ "/state/agent/coding" ])
+          (lib.all (exclude: lib.elem exclude hostCfg.services.restic.backups.agent-coding-r2.exclude) backupExcludes)
+          (lib.all (rule: lib.hasInfix rule hostCfg.networking.firewall.extraForwardRules) [
+            (meshRule "agent-coding" "agent-gateway" [ 18011 18012 ])
+            (meshRule "agent-coding" "agent-browser" [ 9222 ])
+            (meshRule "agent-coding" "inference" [ 8080 ])
+            (meshRule "agent-coding" "warpgate" [ 2222 ])
+          ])
+          (lib.any (r: r.service == "svc:agent" && r.target == "http://10.0.0.20:49374") hostCfg.homelab.tailscaleServe.routes)
+          (hostSecret.key == "agent-coding-password")
+          (hostSecret.format == "yaml")
+          (hostSecret.owner == "microvm")
+          (hostSecret.mode == "0400")
+          (hostSecret.restartUnits == [ "microvm@agent-coding.service" ])
+          (lib.hasSuffix "secrets/smortress/agent-coding.yaml" (toString hostSecret.sopsFile))
         ];
     in
     {

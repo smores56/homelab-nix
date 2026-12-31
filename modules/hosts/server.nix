@@ -70,10 +70,6 @@
           networking.firewall.extraForwardRules = lib.concatStrings [
             egressRules
             warpgateRules
-            (meshRule "agent-coding" "agent-gateway" [ 18011 18012 ])
-            (meshRule "agent-coding" "agent-browser" [ 9222 ])
-            (meshRule "agent-coding" "inference" [ 8080 ])
-            (meshRule "agent-coding" "warpgate" [ 2222 ])
             (meshRule "agent-assistant" "agent-gateway" [ 18011 18012 ])
             (meshRule "agent-assistant" "inference" [ 8080 ])
             (meshRule "collectors" "agent-gateway" [ 18012 ])
@@ -102,7 +98,7 @@
             serviceConfig = {
               Type = "oneshot";
               RemainAfterExit = true;
-              ExecStart = "${lib.getExe' pkgs.coreutils "install"} -D -m 0644 /var/lib/state/agent/coding/.ssh/id_ed25519_warpgate.pub /var/lib/state/warpgate/agent-keys/agent-coding.pub";
+              ExecStart = "${lib.getExe' pkgs.coreutils "install"} -D -m 0644 /var/lib/state/agent/coding/.ssh/id_ed25519_warpgate.pub /var/lib/state/warpgate/agent-keys/coding.pub";
             };
           };
 
@@ -148,9 +144,7 @@
               sopsFile = ../../secrets/smortress/backups.yaml;
               format = "yaml";
             };
-            agent-coding-password = guestSecret "agent-coding" ../../secrets/smortress/agent-coding.yaml;
             agent-assistant-password = guestSecret "agent-assistant" ../../secrets/smortress/agent-assistant.yaml;
-            agent-coding-github-token = guestSecret "agent-gateway" ../../secrets/smortress/agent-gateway.yaml;
             agent-tinyfish-api-key = guestSecret "agent-gateway" ../../secrets/smortress/agent-gateway.yaml;
             collectors-fastmail-mail-password = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
             collectors-fastmail-calendar-password = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
@@ -180,10 +174,6 @@
               protocol = "tcp";
               port = 2222;
               target = "tcp://10.0.0.50:2222";
-            }
-            {
-              service = "svc:agent";
-              target = "http://10.0.0.20:49374";
             }
             {
               service = "svc:assistant";

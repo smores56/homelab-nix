@@ -52,14 +52,6 @@ let
         "/state/agent/local/.local/state/mise"
       ];
     };
-    "agent-coding" = {
-      sources = [ "/state/agent/coding" ];
-      excludes = [
-        "/state/agent/coding/.local/share/mise"
-        "/state/agent/coding/.cache"
-        "/state/agent/coding/.local/state/mise"
-      ];
-    };
   };
 
   mkSnapshotScript =

@@ -49,7 +49,6 @@ let
         { path = "/var/lib/state/agent/local"; mode = "0750"; user = "967"; group = "967"; }
         { path = "/var/lib/state/agent/local/email"; mode = "0750"; user = "967"; group = "967"; }
         { path = "/var/lib/state/agent/local/calendar"; mode = "0750"; user = "967"; group = "967"; }
-        { path = "/var/lib/state/agent/coding"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/warpgate"; mode = "0750"; user = "1000"; group = "1000"; }
       ];
 

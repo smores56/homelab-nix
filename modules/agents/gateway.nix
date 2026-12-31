@@ -442,6 +442,22 @@ let
       };
     };
 
+  gatewayCredentialsModule =
+    { ... }:
+    {
+      microvm.credentialFiles.AGENT_CODING_GITHUB_TOKEN = "/run/secrets/agent-coding-github-token";
+    };
+
+  gatewayHostModule = {
+    sops.secrets.agent-coding-github-token = {
+      sopsFile = ../../secrets/smortress/agent-gateway.yaml;
+      format = "yaml";
+      owner = "microvm";
+      mode = "0400";
+      restartUnits = [ "microvm@agent-gateway.service" ];
+    };
+  };
+
   testSystem = lib.nixosSystem {
     system = "x86_64-linux";
     modules = [
@@ -465,6 +481,8 @@ let
 in
 {
   flake.modules.nixos.agent-gateway = gatewayModule;
+  flake.modules.nixos.agent-gateway-credentials = gatewayCredentialsModule;
+  flake.modules.nixos.agent-gateway-host = gatewayHostModule;
 
   perSystem = { pkgs, ... }:
     let
