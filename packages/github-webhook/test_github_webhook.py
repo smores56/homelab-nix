@@ -179,6 +179,21 @@ class WebhookCase(unittest.TestCase):
         record = json.loads(files[0].read_text(encoding="utf-8"))
         self.assertNotIn("delivery", record)
 
+    def test_push_default_branch_is_carried_when_validated(self) -> None:
+        payload = self._push_payload()
+        payload["repository"]["default_branch"] = "trunk/release"
+        status, _ = self._post(payload)
+        self.assertEqual(status, 202)
+        record = json.loads(self._trigger_files()[0].read_text(encoding="utf-8"))
+        self.assertEqual(record["default_branch"], "trunk/release")
+
+        invalid = self._push_payload()
+        invalid["repository"]["default_branch"] = "../escape"
+        before = len(self._trigger_files())
+        status, _ = self._post(invalid)
+        self.assertEqual(status, 400)
+        self.assertEqual(len(self._trigger_files()), before)
+
     def test_missing_and_invalid_signatures_have_no_side_effects(self) -> None:
         body = json.dumps(self._push_payload()).encode()
         cases = [
@@ -309,6 +324,9 @@ class WebhookCase(unittest.TestCase):
 
     def test_malformed_json_and_wrong_method_or_path_have_no_side_effects(self) -> None:
         status, _ = self._post(b"{not json")
+        self.assertEqual(status, 400)
+
+        status, _ = self._post(b"[" * 2000)
         self.assertEqual(status, 400)
 
         status, _ = self._request("GET", "/")

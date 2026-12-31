@@ -286,7 +286,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
         try:
             payload = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             self._respond(400, "invalid json\n")
             return
         if not isinstance(payload, dict):
@@ -324,6 +324,12 @@ class WebhookHandler(BaseHTTPRequestHandler):
             "ref": ref,
             "after": after,
         }
+        default_branch = repository.get("default_branch")
+        if default_branch is not None:
+            if not isinstance(default_branch, str) or not is_safe_ref(f"refs/heads/{default_branch}"):
+                self._respond(400, "invalid default branch\n")
+                return
+            record["default_branch"] = default_branch
         delivery = self.headers.get("X-GitHub-Delivery")
         if delivery and _DELIVERY_RE.fullmatch(delivery):
             record["delivery"] = delivery

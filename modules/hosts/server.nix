@@ -10,6 +10,7 @@
       storage
       backups
       github-capture
+      github-mirror-sync
       host-monitoring
       gpu-host
       cache

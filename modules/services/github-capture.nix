@@ -11,6 +11,9 @@ in
     { config, lib, pkgs, ... }:
     let
       cfg = config.homelab.githubCapture;
+      # Shared with github-mirror-sync so incremental mirrors and the weekly
+      # capture never mutate the same bare mirror concurrently.
+      mirrorLock = "${cfg.root}/.mirror-write.lock";
     in
     {
       imports = [ inputs.sops-nix.nixosModules.sops ];
@@ -87,7 +90,7 @@ in
             Type = "oneshot";
             User = cfg.user;
             Group = cfg.group;
-            ExecStart = lib.getExe cfg.package;
+            ExecStart = "${pkgs.util-linux}/bin/flock --exclusive ${mirrorLock} ${lib.getExe cfg.package}";
             LoadCredential = [ "github-token:${cfg.secretFile}" ];
             TimeoutStartSec = 21600;
             UMask = "0077";
@@ -160,6 +163,9 @@ in
         ) "host-jobs-github-token SOPS secret configuration is wrong")
         (require (svc.serviceConfig.Type == "oneshot") "github-capture service must be oneshot")
         (require (svc.serviceConfig.User == "smores" && svc.serviceConfig.Group == "smores") "github-capture must run as the raw directory owner")
+        (require
+          (lib.hasInfix "/bin/flock --exclusive ${c.homelab.githubCapture.root}/.mirror-write.lock " svc.serviceConfig.ExecStart)
+          "github-capture must take the shared mirror write lock")
         (require (svc.serviceConfig.LoadCredential == [ "github-token:/run/secrets/host-jobs-github-token" ]) "github-capture credential is wrong")
         (require (svc.serviceConfig.TimeoutStartSec == 21600) "github-capture timeout must be six hours")
         (require svc.serviceConfig.NoNewPrivileges "github-capture NoNewPrivileges is missing")
