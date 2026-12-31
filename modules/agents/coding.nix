@@ -87,13 +87,30 @@ let
       chmod -R u+rwX,go-w "$state/.config" "$state/.ssh" "$state/workspace" "$state/.local"
     '';
 
+  gitSetupText = ''
+    ensure_instead_of() {
+      local value="$1"
+      if ! git config --global --get-all 'url.https://github.com/.insteadOf' 2>/dev/null | grep -Fqx -- "$value"; then
+        git config --global --add 'url.https://github.com/.insteadOf' "$value"
+      fi
+    }
+    gh auth setup-git --hostname github.com
+    git config --global http.https://github.com/.proactiveAuth basic
+    git config --global user.name 'OpenCode Agent'
+    git config --global user.email 'sam@sammohr.dev'
+    ensure_instead_of 'git@github.com:'
+    ensure_instead_of 'ssh://git@github.com/'
+  '';
+
   startText =
     cfg: package:
     ''
       set -euo pipefail
+      export GH_TOKEN=brokered
       credentials="''${CREDENTIALS_DIRECTORY:?CREDENTIALS_DIRECTORY is not set}"
       password="$(cat "$credentials/${cfg.passwordCredential}")"
       export OPENCODE_SERVER_PASSWORD="$password"
+      ${gitSetupText}
       exec ${lib.getExe package} serve --hostname ${lib.escapeShellArg cfg.listenAddress} --port ${toString cfg.port}
     '';
 
@@ -110,7 +127,12 @@ let
 
       start = pkgs.writeShellApplication {
         name = "opencode-start";
-        runtimeInputs = [ pkgs.coreutils ];
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.gh
+          pkgs.git
+          pkgs.gnugrep
+        ];
         text = startText cfg cfg.package;
       };
 
@@ -228,14 +250,18 @@ let
             "agent-browser"
             "10.0.0.23"
             "inference"
-            "api.github.com"
+            "github.com"
           ];
-          description = "Proxy bypass list for local gateway, browser and model hosts.";
+          description = "Proxy bypass list for local gateway, browser, model and brokered GitHub hosts.";
         };
 
         githubBrokerHosts = lib.mkOption {
           type = lib.types.listOf lib.types.str;
-          default = [ "api.github.com" ];
+          default = [
+            "api.github.com"
+            "github.com"
+            "codeload.github.com"
+          ];
           description = "Gateway-owned GitHub hostnames mapped to agent-gateway in /etc/hosts.";
         };
 
@@ -511,6 +537,14 @@ in
           (lib.hasInfix "plugins/one-coordinator" (prepareText pkgs cfg))
           (lib.hasInfix "serve --hostname 0.0.0.0 --port 49374" start)
           (lib.hasInfix "OPENCODE_SERVER_PASSWORD" start)
+          (lib.hasInfix "export GH_TOKEN=brokered" start)
+          (lib.hasInfix "gh auth setup-git --hostname github.com" start)
+          (lib.hasInfix "http.https://github.com/.proactiveAuth basic" start)
+          (lib.hasInfix "git config --global user.name 'OpenCode Agent'" start)
+          (lib.hasInfix "git config --global user.email 'sam@sammohr.dev'" start)
+          (lib.hasInfix "url.https://github.com/.insteadOf" start)
+          (lib.hasInfix "git@github.com:" start)
+          (lib.hasInfix "ssh://git@github.com/" start)
           (coding.systemd.services.opencode-coding.serviceConfig.ImportCredential == [
             "OPENCODE_SERVER_PASSWORD"
           ])
@@ -523,9 +557,14 @@ in
           (coding.systemd.services.opencode-coding.environment.HTTPS_PROXY == "http://agent-gateway:18012")
           (lib.hasInfix "agent-browser" coding.systemd.services.opencode-coding.environment.NO_PROXY)
           (lib.hasInfix "10.0.0.23" coding.systemd.services.opencode-coding.environment.NO_PROXY)
-          (lib.hasInfix "api.github.com" coding.systemd.services.opencode-coding.environment.NO_PROXY)
-          (lib.elem "api.github.com" cfg.noProxy)
-          (cfg.githubBrokerHosts == [ "api.github.com" ])
+          (lib.hasInfix "github.com" coding.systemd.services.opencode-coding.environment.NO_PROXY)
+          (lib.elem "github.com" cfg.noProxy)
+          (!lib.elem "api.github.com" cfg.noProxy)
+          (cfg.githubBrokerHosts == [
+            "api.github.com"
+            "github.com"
+            "codeload.github.com"
+          ])
           (lib.any (p: lib.hasPrefix "bash" (p.pname or "")) coding.systemd.services.opencode-coding.path)
           (lib.any (p: (p.pname or "") == "agent-browser") coding.systemd.services.opencode-coding.path)
           (lib.any (p: (p.pname or "") == "gh") coding.systemd.services.opencode-coding.path)
@@ -546,12 +585,17 @@ in
           (!lib.hasInfix "AGENT_CODING_GITHUB_TOKEN" (builtins.toJSON coding.systemd.services.opencode-coding.environment))
           (!lib.hasInfix "AGENT_GITHUB_BROKER_CA_KEY" (builtins.toJSON coding.systemd.services.opencode-coding.environment))
           (!lib.hasInfix "agent-github-broker-ca-key" (builtins.toJSON coding.systemd.services.opencode-coding.environment))
+          (!lib.hasInfix "AGENT_CODING_GITHUB_TOKEN" start)
+          (!lib.hasInfix "AGENT_GITHUB_BROKER_CA_KEY" start)
+          (!lib.hasInfix "BEGIN PRIVATE KEY" start)
           (lib.all (host: lib.hasInfix host guestCfg.networking.extraHosts) [
             "10.0.0.22 agent-gateway"
             "10.0.0.23 agent-browser"
             "10.0.0.24 inference"
             "10.0.0.50 warpgate"
             "10.0.0.22 api.github.com"
+            "10.0.0.22 github.com"
+            "10.0.0.22 codeload.github.com"
           ])
           (lib.elem "d /var/lib/state/agent/coding 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules)
           (hostCfg.services.restic.backups.agent-coding-r2.paths == [ "/state/agent/coding" ])
@@ -578,12 +622,96 @@ in
         ];
     in
     {
-      checks.agents-coding = pkgs.runCommand "check-agents-coding" { } (
+      checks.agents-coding = pkgs.runCommand "check-agents-coding" {
+        nativeBuildInputs = [
+          pkgs.bash
+          pkgs.coreutils
+          pkgs.gnugrep
+        ];
+      } (
         if ok then
           ''
             set -euo pipefail
             cat ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt ${brokerCaFile} > expected-bundle.crt
             test "$(sha256sum < expected-bundle.crt)" = "$(sha256sum < ${caBundle})"
+            mkdir -p fakebin home
+            cat > fakebin/gh <<'FAKE_GH'
+            #!${pkgs.bash}/bin/bash
+            set -euo pipefail
+            if [ "$#" -ne 4 ] || [ "$1" != auth ] || [ "$2" != setup-git ] || [ "$3" != --hostname ] || [ "$4" != github.com ]; then
+              echo "unexpected gh invocation: $*" >&2
+              exit 1
+            fi
+            if [ "''${GH_TOKEN:-}" != brokered ]; then
+              echo "gh setup-git ran without dummy GH_TOKEN" >&2
+              exit 1
+            fi
+            state="$HOME/fake-git-state"
+            printf 'gh\n' >> "$HOME/gh-calls"
+            if ! grep -Fqx 'credential.https://github.com.helper|!fake-gh auth git-credential' "$state" 2>/dev/null; then
+              printf 'credential.https://github.com.helper|!fake-gh auth git-credential\n' >> "$state"
+            fi
+            FAKE_GH
+            cat > fakebin/git <<'FAKE_GIT'
+            #!${pkgs.bash}/bin/bash
+            set -euo pipefail
+            state="$HOME/fake-git-state"
+            if [ "$#" -lt 3 ] || [ "$1" != config ] || [ "$2" != --global ]; then
+              echo "unexpected git invocation: $*" >&2
+              exit 1
+            fi
+            shift 2
+            cmd="$1"
+            shift
+            case "$cmd" in
+              --get-all)
+                key="$1"
+                [ -f "$state" ] || exit 1
+                found=1
+                while IFS='|' read -r k v; do
+                  if [ "$k" = "$key" ]; then
+                    printf '%s\n' "$v"
+                    found=0
+                  fi
+                done < "$state"
+                exit "$found"
+                ;;
+              --add)
+                printf '%s|%s\n' "$1" "$2" >> "$state"
+                ;;
+              *)
+                key="$cmd"
+                value="$1"
+                if [ -f "$state" ] && grep -Fqx "$key|$value" "$state"; then
+                  exit 0
+                fi
+                if [ -f "$state" ]; then
+                  grep -vF "$key|" "$state" > "$state.tmp" || true
+                  mv "$state.tmp" "$state"
+                fi
+                printf '%s|%s\n' "$key" "$value" >> "$state"
+                ;;
+            esac
+            FAKE_GIT
+            chmod +x fakebin/gh fakebin/git
+            export HOME="$PWD/home"
+            export GH_TOKEN=brokered
+            export PATH="$PWD/fakebin:$PATH"
+            ${gitSetupText}
+            cp "$HOME/fake-git-state" state-first
+            cp "$HOME/gh-calls" gh-first
+            ${gitSetupText}
+            cmp state-first "$HOME/fake-git-state"
+            test "$(wc -l < "$HOME/gh-calls")" -eq 2
+            grep -Fqx 'http.https://github.com/.proactiveAuth|basic' "$HOME/fake-git-state"
+            grep -Fqx 'user.name|OpenCode Agent' "$HOME/fake-git-state"
+            grep -Fqx 'user.email|sam@sammohr.dev' "$HOME/fake-git-state"
+            test "$(grep -c '^user.name|' "$HOME/fake-git-state")" -eq 1
+            test "$(grep -c '^user.email|' "$HOME/fake-git-state")" -eq 1
+            grep -Fqx 'url.https://github.com/.insteadOf|git@github.com:' "$HOME/fake-git-state"
+            grep -Fqx 'url.https://github.com/.insteadOf|ssh://git@github.com/' "$HOME/fake-git-state"
+            grep -Fqx 'credential.https://github.com.helper|!fake-gh auth git-credential' "$HOME/fake-git-state"
+            test "$(grep -c '^url.https://github.com/.insteadOf|' "$HOME/fake-git-state")" -eq 2
             touch $out
           ''
         else

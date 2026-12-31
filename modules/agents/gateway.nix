@@ -96,6 +96,19 @@ let
     allow = ''mcp.tool.name == "${name}"'';
   }) tools;
 
+  gitSmartHttpPathRegex = "^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\\.git)?/(?:info/refs|git-upload-pack|git-receive-pack)$";
+
+  githubGitMatches = [
+    {
+      path.regex = gitSmartHttpPathRegex;
+      method = "GET";
+    }
+    {
+      path.regex = gitSmartHttpPathRegex;
+      method = "POST";
+    }
+  ];
+
   mkBrokerConfig =
     cfg:
     let
@@ -145,6 +158,34 @@ let
           }
         ];
       };
+      githubGitRoute = {
+        gateways = [ "githubBroker" ];
+        hostnames = [ "github.com" ];
+        matches = githubGitMatches;
+        backends = [
+          {
+            host = "github.com:443";
+            policies = {
+              backendTLS.hostname = "github.com";
+              requestHeaderModifier.set.Host = "github.com";
+              backendAuth = backendAuth "Authorization" "Basic " "__GITHUB_BASIC_TOKEN_FILE__";
+            };
+          }
+        ];
+      };
+      githubCodeloadRoute = {
+        gateways = [ "githubBroker" ];
+        hostnames = [ "codeload.github.com" ];
+        backends = [
+          {
+            host = "codeload.github.com:443";
+            policies = {
+              backendTLS.hostname = "codeload.github.com";
+              requestHeaderModifier.set.Host = "codeload.github.com";
+            };
+          }
+        ];
+      };
     in
     {
       config = disabledAdmin;
@@ -163,7 +204,11 @@ let
           };
         };
       };
-      routes = [ githubApiRoute ];
+      routes = [
+        githubApiRoute
+        githubGitRoute
+        githubCodeloadRoute
+      ];
       mcp = {
         gateways = [ "mcp" ];
         prefixMode = "never";
@@ -266,9 +311,14 @@ let
       credentials="''${CREDENTIALS_DIRECTORY:?CREDENTIALS_DIRECTORY is not set}"
       runtime="''${RUNTIME_DIRECTORY:?RUNTIME_DIRECTORY is not set}"
       config="$runtime/config.yaml"
+      basic_token="$runtime/github-basic-token"
+      pat="$(cat "$credentials/${cfg.githubTokenCredential}")"
+      printf 'x-access-token:%s' "$pat" | base64 -w0 > "$basic_token"
+      chmod 0600 "$basic_token"
       sed \
         -e "s|__IMMICH_API_KEY_FILE__|$credentials/${cfg.immichApiKeyCredential}|g" \
         -e "s|__GITHUB_TOKEN_FILE__|$credentials/${cfg.githubTokenCredential}|g" \
+        -e "s|__GITHUB_BASIC_TOKEN_FILE__|$basic_token|g" \
         -e "s|__GITHUB_CA_KEY_FILE__|$credentials/${cfg.githubBrokerCaKeyCredential}|g" \
         -e "s|__TINYFISH_API_KEY_FILE__|$credentials/${cfg.tinyfishApiKeyCredential}|g" \
         ${template} > "$config"
@@ -531,6 +581,30 @@ let
       builtins.head apiRoute.backends;
   apiBackendAuth =
     if apiRoute == null then { } else apiBackend.policies.backendAuth or { };
+  gitRoute = lib.findFirst (
+    r: r.gateways == [ "githubBroker" ] && r.hostnames == [ "github.com" ]
+  ) null broker.routes;
+  gitBackend =
+    if gitRoute == null then
+      {
+        host = "";
+        policies = { };
+      }
+    else
+      builtins.head gitRoute.backends;
+  gitBackendAuth = if gitRoute == null then { } else gitBackend.policies.backendAuth or { };
+  codeloadRoute = lib.findFirst (
+    r: r.gateways == [ "githubBroker" ] && r.hostnames == [ "codeload.github.com" ]
+  ) null broker.routes;
+  codeloadBackend =
+    if codeloadRoute == null then
+      {
+        host = "";
+        policies = { };
+      }
+    else
+      builtins.head codeloadRoute.backends;
+  brokerStartScript = brokerStartText cfg "broker.yaml";
 in
 {
   guests.agent-gateway = {
@@ -628,6 +702,138 @@ in
               }
             ];
           }
+        ];
+      });
+      githubMockPort = 38183;
+      githubBackendPort = 38184;
+      githubMockScript = pkgs.writeText "agentgateway-github-mock.py" ''
+        import http.server, json, sys
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def handle_request(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                if length:
+                    self.rfile.read(length)
+                body = json.dumps({
+                    "method": self.command,
+                    "path": self.path,
+                    "host": self.headers.get("Host"),
+                    "authorization": self.headers.get_all("Authorization") or [],
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            def do_GET(self):
+                self.handle_request()
+            def do_POST(self):
+                self.handle_request()
+            def log_message(self, *args):
+                pass
+        http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+      '';
+      githubRouteCheckScript = pkgs.writeText "agentgateway-github-route-check.py" ''
+        import http.client, json, sys, time
+
+        port = int(sys.argv[1])
+        expected_auth = ["Basic " + sys.argv[2]]
+
+        def request(method, path, host, authorization=None):
+            headers = {"Host": host}
+            if authorization is not None:
+                headers["Authorization"] = authorization
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            conn.request(method, path, headers=headers)
+            response = conn.getresponse()
+            body = response.read()
+            status = response.status
+            conn.close()
+            return status, body
+
+        probe_path = "/smores56/homelab-nix.git/info/refs?service=git-upload-pack"
+        for _ in range(100):
+            try:
+                status, _ = request("GET", probe_path, "github.com", "Basic Y2xpZW50LWR1bW15")
+                if status == 200:
+                    break
+            except OSError:
+                pass
+            time.sleep(0.1)
+        else:
+            raise SystemExit("github mock gateway did not become ready")
+
+        def expect_git(method, path, authorization):
+            status, body = request(method, path, "github.com", authorization)
+            assert status == 200, (method, path, status, body)
+            payload = json.loads(body)
+            assert payload["method"] == method, payload
+            assert payload["path"] == path, payload
+            assert payload["host"] == "github.com", payload
+            assert payload["authorization"] == expected_auth, payload
+
+        expect_git("GET", probe_path, "Basic Y2xpZW50LWR1bW15")
+        expect_git("GET", "/smores56/homelab-nix/info/refs?service=git-upload-pack", "Bearer client-dummy")
+        expect_git("POST", "/smores56/homelab-nix.git/git-upload-pack", "Basic Y2xpZW50LWR1bW15")
+        expect_git("POST", "/smores56/homelab-nix/git-receive-pack", None)
+
+        for method, path in [
+            ("GET", "/login/"),
+            ("GET", "/login/oauth/authorize"),
+            ("GET", "/smores56/homelab-nix"),
+            ("GET", "/smores56/homelab-nix/pulls"),
+            ("PUT", "/smores56/homelab-nix.git/git-upload-pack"),
+        ]:
+            status, body = request(method, path, "github.com", "Basic Y2xpZW50LWR1bW15")
+            assert status == 404, (method, path, status, body)
+
+        status, body = request(
+            "GET", "/smores56/homelab-nix/tar.gz/refs/heads/main", "codeload.github.com"
+        )
+        assert status == 200, (status, body)
+        payload = json.loads(body)
+        assert payload["host"] == "codeload.github.com", payload
+        assert payload["authorization"] == [], payload
+      '';
+      brokerStartFakeAgentgateway = pkgs.writeShellScriptBin "agentgateway" ''
+        printf '%s\n' "$*" > "$RUNTIME_DIRECTORY/agentgateway.args"
+        cp "$RUNTIME_DIRECTORY/config.yaml" "$RUNTIME_DIRECTORY/captured-config.yaml"
+      '';
+      brokerStartTest = pkgs.writeShellApplication {
+        name = "agentgateway-broker-start-test";
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.gnused
+        ];
+        text = brokerStartText (cfg // { package = brokerStartFakeAgentgateway; }) (
+          (pkgs.formats.yaml { }).generate "agentgateway-broker-test.yaml" broker
+        );
+      };
+      githubMockRoute =
+        route:
+        if route == null then
+          null
+        else
+          route
+          // {
+            gateways = [ "githubMock" ];
+            backends = [
+              {
+                host = "127.0.0.1:${toString githubBackendPort}";
+                policies = lib.filterAttrs (
+                  name: _: name == "backendAuth" || name == "requestHeaderModifier"
+                ) (builtins.head route.backends).policies;
+              }
+            ];
+          };
+      githubMockConfig = pkgs.writeText "agentgateway-github-mock.yaml" (yaml {
+        config = disabledAdmin;
+        gateways.githubMock = {
+          port = githubMockPort;
+          bindAddress = "127.0.0.1";
+        };
+        routes = lib.filter (r: r != null) [
+          (githubMockRoute gitRoute)
+          (githubMockRoute codeloadRoute)
         ];
       });
       ifaceFor = name:
@@ -733,6 +939,7 @@ in
           (lib.any (r: r.allow == ''mcp.tool.name == "push_files"'') (builtins.elemAt broker.mcp.endpoints 1).policies.mcpAuthorization.rules)
           (lib.hasInfix "__IMMICH_API_KEY_FILE__" (builtins.toJSON broker))
           (lib.hasInfix "__GITHUB_TOKEN_FILE__" (builtins.toJSON broker))
+          (lib.hasInfix "__GITHUB_BASIC_TOKEN_FILE__" (builtins.toJSON broker))
           (lib.hasInfix "__GITHUB_CA_KEY_FILE__" (builtins.toJSON broker))
           (lib.hasInfix "__TINYFISH_API_KEY_FILE__" (builtins.toJSON broker))
           (broker.gateways.mcp.bindAddress == "0.0.0.0")
@@ -757,6 +964,36 @@ in
             }
           ])
           (!(builtins.hasAttr "Authorization" apiBackend.policies.requestHeaderModifier.set))
+          (builtins.length broker.routes == 3)
+          (gitRoute != null)
+          (gitRoute != null && gitRoute.matches == githubGitMatches)
+          (gitBackend.host == "github.com:443")
+          (gitBackend.policies.backendTLS.hostname == "github.com")
+          (gitBackend.policies.requestHeaderModifier.set.Host == "github.com")
+          (gitBackendAuth.credentials == [
+            {
+              location.header = {
+                name = "Authorization";
+                prefix = "Basic ";
+              };
+              key.file = "__GITHUB_BASIC_TOKEN_FILE__";
+            }
+          ])
+          (codeloadRoute != null)
+          (codeloadBackend.host == "codeload.github.com:443")
+          (codeloadBackend.policies.backendTLS.hostname == "codeload.github.com")
+          (codeloadBackend.policies.requestHeaderModifier.set.Host == "codeload.github.com")
+          (!(builtins.hasAttr "backendAuth" codeloadBackend.policies))
+          (lib.hasInfix "x-access-token:" brokerStartScript)
+          (lib.hasInfix "base64" brokerStartScript)
+          (lib.hasInfix "__GITHUB_BASIC_TOKEN_FILE__" brokerStartScript)
+          (lib.hasInfix "github-basic-token" brokerStartScript)
+          (
+            !(lib.any (name: lib.hasInfix "basic" name) (
+              builtins.filter (name: lib.hasPrefix "agent-gateway-" name) (builtins.attrNames hostCfg.sops.secrets)
+            ))
+          )
+          (!(builtins.hasAttr "AGENT_GITHUB_BASIC_TOKEN" credentialFiles))
           (egress.frontendPolicies.connect.mode == "route")
           (egress.gateways.egress.bindAddress == "0.0.0.0")
           (egress.gateways.github.bindAddress == "127.0.0.1")
@@ -832,14 +1069,24 @@ in
           -keyout ca.key -out ca.crt -days 1 \
           -subj "/CN=agent-github-broker-test-ca" \
           -addext "basicConstraints=critical,CA:TRUE" >/dev/null 2>&1
-        printf 'fake-key' > key
-        mkdir -p creds
-        cp key creds/AGENT_IMMICH_API_KEY
-        cp key creds/AGENT_CODING_GITHUB_TOKEN
-        cp key creds/AGENT_TINYFISH_API_KEY
+        mkdir -p creds broker-runtime
+        chmod 0700 broker-runtime
+        printf 'fake-key' > creds/AGENT_CODING_GITHUB_TOKEN
+        printf 'fake-immich' > creds/AGENT_IMMICH_API_KEY
+        printf 'fake-tinyfish' > creds/AGENT_TINYFISH_API_KEY
+        cp ca.key creds/AGENT_GITHUB_BROKER_CA_KEY
+        CREDENTIALS_DIRECTORY=$PWD/creds RUNTIME_DIRECTORY=$PWD/broker-runtime \
+          ${brokerStartTest}/bin/agentgateway-broker-start-test
+        test "$(stat -c '%a' broker-runtime/github-basic-token)" = "600"
+        expected_basic="$(printf 'x-access-token:%s' fake-key | base64 -w0)"
+        test "$(cat broker-runtime/github-basic-token)" = "$expected_basic"
+        test "$(cat broker-runtime/agentgateway.args)" = "--file $PWD/broker-runtime/config.yaml"
+        grep -Fq "$PWD/broker-runtime/github-basic-token" broker-runtime/captured-config.yaml
+        ! grep -Fq '__GITHUB_BASIC_TOKEN_FILE__' broker-runtime/captured-config.yaml
         sed \
           -e "s|__IMMICH_API_KEY_FILE__|$PWD/creds/AGENT_IMMICH_API_KEY|g" \
           -e "s|__GITHUB_TOKEN_FILE__|$PWD/creds/AGENT_CODING_GITHUB_TOKEN|g" \
+          -e "s|__GITHUB_BASIC_TOKEN_FILE__|$PWD/broker-runtime/github-basic-token|g" \
           -e "s|__TINYFISH_API_KEY_FILE__|$PWD/creds/AGENT_TINYFISH_API_KEY|g" \
           -e "s|__GITHUB_CA_KEY_FILE__|$PWD/ca.key|g" \
           -e "s|${brokerCa}|$PWD/ca.crt|g" \
@@ -850,11 +1097,22 @@ in
         sed \
           -e "s|__GITHUB_TOKEN_FILE__|$PWD/creds/AGENT_CODING_GITHUB_TOKEN|g" \
           ${authCheckConfig} > auth-check.yaml
+        sed \
+          -e "s|__GITHUB_BASIC_TOKEN_FILE__|$PWD/broker-runtime/github-basic-token|g" \
+          ${githubMockConfig} > github-mock.yaml
+        ${pkg}/bin/agentgateway --validate-only --file github-mock.yaml
         ${pkgs.python3}/bin/python3 ${authCheckScript} ${toString backendPort} > backend.log 2>&1 &
         backend_pid=$!
         ${pkg}/bin/agentgateway --file auth-check.yaml > auth-gateway.log 2>&1 &
         gateway_pid=$!
-        trap 'kill "$gateway_pid" "$backend_pid" 2>/dev/null || true' EXIT
+        ${pkgs.python3}/bin/python3 ${githubMockScript} ${toString githubBackendPort} > github-backend.log 2>&1 &
+        github_backend_pid=$!
+        ${pkg}/bin/agentgateway --file github-mock.yaml > github-gateway.log 2>&1 &
+        github_gateway_pid=$!
+        cleanup() {
+          kill "$gateway_pid" "$backend_pid" "$github_gateway_pid" "$github_backend_pid" 2>/dev/null || true
+        }
+        trap cleanup EXIT
         response=""
         for _ in $(seq 1 50); do
           response=$(curl -sS --max-time 1 \
@@ -868,6 +1126,10 @@ in
         done
         if [ "$response" != '["Bearer fake-key"]' ]; then
           cat backend.log auth-gateway.log || true
+          exit 1
+        fi
+        if ! ${pkgs.python3}/bin/python3 ${githubRouteCheckScript} ${toString githubMockPort} "$expected_basic"; then
+          cat github-backend.log github-gateway.log || true
           exit 1
         fi
         touch $out
