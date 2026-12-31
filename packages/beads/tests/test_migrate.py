@@ -325,6 +325,34 @@ class MigrationPlanTest(unittest.TestCase):
             self.assertIn("legacy_state", bead.metadata)
             self.assertIn("source:ai-sdlc-state", bead.labels)
 
+    def test_long_titles_are_bounded_and_preserved_in_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            design_title = "Design " + "x" * 300
+            claim_text = "Claim " + "y" * 300
+            design_file = root / "designs/long/design.md"
+            design_file.parent.mkdir(parents=True)
+            design_file.write_text(
+                "+++\n"
+                f'title = "{design_title}"\n'
+                '[[claims]]\n'
+                'id = "L1"\n'
+                f'text = "{claim_text}"\n'
+                "+++\n\nBody.\n",
+                encoding="utf-8",
+            )
+            plan = migrate.build_plan(root, "smores56/ai-sdlc-state")
+            by_key = {bead.key: bead for bead in plan.beads}
+            for key, original in [
+                ("design:long", design_title),
+                ("design:long#L1", claim_text),
+            ]:
+                bead = by_key[key]
+                self.assertEqual(len(bead.title), migrate.MAX_TITLE_CHARS)
+                self.assertTrue(bead.title.endswith("…"))
+                self.assertEqual(bead.metadata["legacy_title"], original)
+            self.assertEqual(by_key["design:long#L1"].description, claim_text)
+
     def test_status_mapping(self) -> None:
         self.assertEqual(migrate.map_status("proposed"), ("open", (), None))
         self.assertEqual(migrate.map_status("todo"), ("open", (), None))
