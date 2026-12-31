@@ -3,6 +3,7 @@ let
   inherit (inputs.nixpkgs) lib;
 
   commonModule = config.flake.modules.nixos.agent-common;
+  githubRepoSyncModule = config.flake.modules.nixos.github-repo-sync;
 
   brokerCaFile = ./files/gateway/github-broker-ca.pem;
 
@@ -166,6 +167,8 @@ let
       ];
     in
     {
+      imports = [ githubRepoSyncModule ];
+
       options.homelab.agents.coding = {
         enable = lib.mkOption {
           type = lib.types.bool;
@@ -308,6 +311,14 @@ let
 
         programs.git.enable = true;
         programs.git.lfs.enable = true;
+
+        homelab.githubRepoSync = {
+          enable = true;
+          user = cfg.user;
+          group = cfg.group;
+          home = cfg.stateDir;
+          mirror = "/srv/github";
+        };
 
         users.users.${cfg.user} = lib.mkIf cfg.createUser {
           isSystemUser = true;
@@ -492,6 +503,13 @@ in
             source = "/var/home/smores/Documents";
             mountPoint = "/var/home/smores/Documents";
           }
+          {
+            proto = "virtiofs";
+            tag = "github-mirror";
+            source = "/var/srv/github/github/repositories";
+            mountPoint = "/srv/github";
+            readOnly = true;
+          }
         ];
         homelab.agents.coding.warpgateHost = "warpgate";
       };
@@ -556,6 +574,11 @@ in
           (coding.systemd.services.opencode-coding.serviceConfig.ImportCredential == [
             "OPENCODE_SERVER_PASSWORD"
           ])
+          (coding.systemd.services ? github-repo-sync)
+          (coding.systemd.services.github-repo-sync.serviceConfig.User == "coding")
+          (coding.systemd.services.github-repo-sync.environment.HOME == "/var/lib/state/agent/coding")
+          (coding.systemd.services.github-repo-sync.environment.GITHUB_REPO_SYNC_MIRROR == "/srv/github")
+          (coding.systemd.timers ? github-repo-sync)
           (coding.systemd.services.opencode-coding.environment.AGENT_BROWSER_CDP == "http://10.0.0.23:9222")
           (coding.systemd.services.opencode-coding.environment.GH_TOKEN == "brokered")
           (coding.systemd.services.opencode-coding.environment.GIT_TERMINAL_PROMPT == "0")

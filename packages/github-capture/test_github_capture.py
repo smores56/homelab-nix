@@ -486,6 +486,51 @@ class CaptureCase(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn(VERSION, completed.stdout + completed.stderr)
 
+    def test_acl_repair_runs_after_successful_capture(self) -> None:
+        spec = self._setup_capture()
+        log = spec["tmp"] / "acl-repair.log"
+        repair = _write_exe(
+            spec["tmp"] / "acl-repair",
+            f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {log}\n",
+        )
+        target = spec["root"]
+        marker = target / ".github-acl-repair.marker"
+        completed = self._capture(
+            spec,
+            GITHUB_CAPTURE_ACL_REPAIR=str(repair),
+            GITHUB_CAPTURE_ACL_TARGET=str(target),
+            GITHUB_CAPTURE_ACL_MARKER=str(marker),
+            GITHUB_CAPTURE_ACL_EXTRA_USER="github-mirror",
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(
+            log.read_text(encoding="utf-8").splitlines(),
+            [str(target), str(marker), "github-mirror"],
+        )
+
+    def test_acl_repair_runs_after_failed_capture(self) -> None:
+        spec = self._setup_capture(extra_env={"STUB_MODE": "gitfailed"})
+        log = spec["tmp"] / "acl-repair.log"
+        repair = _write_exe(
+            spec["tmp"] / "acl-repair",
+            f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> {log}\n",
+        )
+        target = spec["root"]
+        marker = target / ".github-acl-repair.marker"
+        completed = self._capture(
+            spec,
+            GITHUB_CAPTURE_ACL_REPAIR=str(repair),
+            GITHUB_CAPTURE_ACL_TARGET=str(target),
+            GITHUB_CAPTURE_ACL_MARKER=str(marker),
+            GITHUB_CAPTURE_ACL_EXTRA_USER="github-mirror",
+        )
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("a git command failed", completed.stderr)
+        self.assertEqual(
+            log.read_text(encoding="utf-8").splitlines(),
+            [str(target), str(marker), "github-mirror"],
+        )
+
     def test_capture_failure_modes(self) -> None:
         cases = [
             ("skip", False, "skipped a resource"),

@@ -7,6 +7,24 @@ let
   spoolDir = "/var/lib/state/github-webhook/triggers";
 
   packageFor = pkgs: pkgs.callPackage ../../packages/github-mirror-sync/package.nix { };
+  aclRepairPackage = pkgs: pkgs.callPackage ../../packages/github-mirror-acl/package.nix { };
+
+  serviceHardening = {
+    UMask = "0077";
+    NoNewPrivileges = true;
+    PrivateTmp = true;
+    ProtectSystem = "strict";
+    ProtectHome = true;
+    ProtectKernelTunables = true;
+    ProtectKernelModules = true;
+    ProtectControlGroups = true;
+    ProtectClock = true;
+    ProtectHostname = true;
+    LockPersonality = true;
+    RestrictRealtime = true;
+    RestrictSUIDSGID = true;
+    SystemCallArchitectures = "native";
+  };
 in
 {
   flake.modules.nixos.github-mirror-sync =
@@ -15,8 +33,19 @@ in
       captureCfg = config.homelab.githubCapture;
       lockFile = "${captureCfg.root}/.mirror-write.lock";
       mirrorRoot = "${captureCfg.root}/github/repositories";
+      aclRepair = aclRepairPackage pkgs;
+      aclMarker = "${captureCfg.root}/.github-acl-repair.marker";
+      daemonUser = "github-mirror";
     in
     {
+      users.groups.github-mirror = { };
+      users.users.github-mirror = {
+        isSystemUser = true;
+        group = "github-mirror";
+        description = "Read-only GitHub mirror daemon";
+        home = "/var/empty";
+      };
+
       systemd.services.github-mirror-sync = {
         description = "Update GitHub bare mirrors from accepted push triggers";
         documentation = [ "https://github.com/smores56/homelab-nix" ];
@@ -34,33 +63,86 @@ in
           GITHUB_MIRROR_ROOT = mirrorRoot;
           GITHUB_MIRROR_OWNER = captureCfg.owner;
           GITHUB_MIRROR_LOCK = lockFile;
+          GITHUB_MIRROR_ACL_REPAIR = "${aclRepair}/bin/github-mirror-acl-repair";
+          GITHUB_MIRROR_ACL_TARGET = captureCfg.root;
+          GITHUB_MIRROR_ACL_MARKER = aclMarker;
+          GITHUB_MIRROR_ACL_EXTRA_USER = daemonUser;
           HOME = "/tmp";
         };
-        serviceConfig = {
+        serviceConfig = serviceHardening // {
           Type = "oneshot";
           User = captureCfg.user;
           Group = captureCfg.group;
           ExecStart = lib.getExe (packageFor pkgs);
           LoadCredential = [ "github-token:${captureCfg.secretFile}" ];
           TimeoutStartSec = 3600;
-          UMask = "0077";
-          NoNewPrivileges = true;
-          PrivateTmp = true;
-          ProtectSystem = "strict";
-          ProtectHome = true;
-          ProtectKernelTunables = true;
-          ProtectKernelModules = true;
-          ProtectControlGroups = true;
-          ProtectClock = true;
-          ProtectHostname = true;
-          LockPersonality = true;
-          RestrictRealtime = true;
-          RestrictSUIDSGID = true;
-          SystemCallArchitectures = "native";
+          InaccessiblePaths = [
+            "-/var/home/smores"
+            "-/run/secrets"
+            "-/run/keys"
+            "-/run/credentials/github-capture.service"
+          ];
           ReadWritePaths = [
             captureCfg.root
             "/var/lib/state/github-webhook"
           ];
+        };
+      };
+
+      systemd.services.github-mirror-daemon = {
+        description = "Serve the GitHub bare mirrors read-only to tailnet clients";
+        wantedBy = [ "multi-user.target" ];
+        wants = [ "network-online.target" ];
+        after = [
+          "network-online.target"
+          "local-fs.target"
+          "github-acl-repair.service"
+        ];
+        unitConfig.RequiresMountsFor = [ "/var/srv" ];
+        environment.HOME = "/tmp";
+        serviceConfig = serviceHardening // {
+          Type = "simple";
+          User = daemonUser;
+          Group = daemonUser;
+          ExecStart = "${lib.getExe pkgs.git} daemon --reuseaddr --export-all --enable=upload-pack --disable=receive-pack --max-connections=64 --timeout=30 --listen=127.0.0.1 --port=9418 --base-path=${mirrorRoot} ${mirrorRoot}";
+          Restart = "on-failure";
+          RestartSec = "5s";
+          RestrictAddressFamilies = [
+            "AF_INET"
+            "AF_INET6"
+          ];
+          ReadOnlyPaths = [ captureCfg.root ];
+          InaccessiblePaths = [
+            "/var/home/smores"
+            "/run/credentials"
+            "/run/secrets"
+            "-/run/keys"
+          ];
+          ProtectProc = "invisible";
+          ProcSubset = "pid";
+          CapabilityBoundingSet = "";
+          PrivateDevices = true;
+          RestrictNamespaces = true;
+          IPAddressAllow = "localhost";
+          IPAddressDeny = "any";
+          LimitNOFILE = 4096;
+          TasksMax = 256;
+          MemoryMax = "2G";
+        };
+      };
+
+      systemd.services.github-acl-repair = {
+        description = "Repair read-only ACLs on the GitHub mirror tree";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "local-fs.target" ];
+        unitConfig.RequiresMountsFor = [ "/var/srv" ];
+        serviceConfig = serviceHardening // {
+          Type = "oneshot";
+          User = captureCfg.user;
+          Group = captureCfg.group;
+          ExecStart = "${pkgs.util-linux}/bin/flock --exclusive --timeout 30 --conflict-exit-code 75 ${lockFile} ${aclRepair}/bin/github-mirror-acl-repair ${captureCfg.root} ${aclMarker} ${daemonUser}";
+          TimeoutStartSec = 600;
+          ReadWritePaths = [ captureCfg.root ];
         };
       };
 
@@ -87,14 +169,26 @@ in
           Unit = "github-mirror-sync.service";
         };
       };
+
+      homelab.tailscaleServe.routes = [
+        {
+          service = "svc:github-mirror";
+          protocol = "tcp";
+          port = 9418;
+          target = "tcp://127.0.0.1:9418";
+        }
+      ];
     };
 
   perSystem = { pkgs, ... }:
     let
       package = packageFor pkgs;
+      aclRepair = aclRepairPackage pkgs;
       hostCfg = inputs.self.nixosConfigurations.smortress.config;
       guestCfg = inputs.self.nixosConfigurations.github-webhook.config;
       svc = hostCfg.systemd.services.github-mirror-sync;
+      daemon = hostCfg.systemd.services.github-mirror-daemon;
+      aclSvc = hostCfg.systemd.services.github-acl-repair;
       path = hostCfg.systemd.paths.github-mirror-sync;
       timer = hostCfg.systemd.timers.github-mirror-sync;
       captureCfg = hostCfg.homelab.githubCapture;
@@ -103,6 +197,13 @@ in
       captureRoot = captureCfg.root;
       lockFile = "${captureRoot}/.mirror-write.lock";
       mirrorRoot = "${captureRoot}/github/repositories";
+      aclMarker = "${captureRoot}/.github-acl-repair.marker";
+      daemonUser = "github-mirror";
+      mirrorRoute = route:
+        route.service == "svc:github-mirror"
+        && route.protocol == "tcp"
+        && route.port == 9418
+        && route.target == "tcp://127.0.0.1:9418";
       lockCheck =
         captureRoot == "/var/srv/github"
         && captureCfg.owner == "smores56"
@@ -129,6 +230,7 @@ in
         (check
           (svc.serviceConfig.ReadWritePaths == [ captureRoot "/var/lib/state/github-webhook" ])
           "service write paths")
+        (check (lib.elem "-/var/home/smores" svc.serviceConfig.InaccessiblePaths) "service home isolation")
         (check
           (svc.unitConfig.RequiresMountsFor == [ "/var/srv" "/var/lib/state" ])
           "service mount ordering")
@@ -136,6 +238,54 @@ in
         (check (svc.environment.GITHUB_MIRROR_ROOT == mirrorRoot) "service mirror root env")
         (check (svc.environment.GITHUB_MIRROR_OWNER == captureCfg.owner) "service owner env")
         (check (svc.environment.GITHUB_MIRROR_LOCK == lockFile) "service lock env")
+        (check (svc.environment.GITHUB_MIRROR_ACL_REPAIR == "${aclRepair}/bin/github-mirror-acl-repair")
+          "service ACL repair env")
+        (check (svc.environment.GITHUB_MIRROR_ACL_TARGET == captureRoot) "service ACL target env")
+        (check (svc.environment.GITHUB_MIRROR_ACL_MARKER == aclMarker) "service ACL marker env")
+        (check (svc.environment.GITHUB_MIRROR_ACL_EXTRA_USER == daemonUser) "service ACL extra user env")
+        (check
+          (hostCfg.users.users ? github-mirror
+            && hostCfg.users.users.github-mirror.isSystemUser
+            && hostCfg.users.users.github-mirror.group == daemonUser
+            && hostCfg.users.groups ? github-mirror)
+          "mirror daemon service user/group")
+        (check (daemon.serviceConfig.User == daemonUser && daemon.serviceConfig.Group == daemonUser)
+          "mirror daemon user/group")
+        (check
+          (lib.hasInfix "--enable=upload-pack" daemon.serviceConfig.ExecStart
+            && lib.hasInfix "--disable=receive-pack" daemon.serviceConfig.ExecStart
+            && lib.hasInfix "--export-all" daemon.serviceConfig.ExecStart
+            && lib.hasInfix "--max-connections=64" daemon.serviceConfig.ExecStart
+            && lib.hasInfix "--timeout=30" daemon.serviceConfig.ExecStart
+            && lib.hasInfix "--listen=127.0.0.1" daemon.serviceConfig.ExecStart
+            && lib.hasInfix "--port=9418" daemon.serviceConfig.ExecStart
+            && lib.hasInfix "--base-path=${mirrorRoot}" daemon.serviceConfig.ExecStart)
+          "mirror daemon flags")
+        (check (daemon.serviceConfig.ReadOnlyPaths == [ captureRoot ]) "mirror daemon read-only path")
+        (check
+          (daemon.serviceConfig.InaccessiblePaths == [
+            "/var/home/smores"
+            "/run/credentials"
+            "/run/secrets"
+            "-/run/keys"
+          ])
+          "mirror daemon inaccessible paths")
+        (check
+          (daemon.serviceConfig.IPAddressAllow == "localhost"
+            && daemon.serviceConfig.IPAddressDeny == "any"
+            && daemon.serviceConfig.CapabilityBoundingSet == ""
+            && daemon.serviceConfig.RestrictNamespaces == true)
+          "mirror daemon network/capability hardening")
+        (check (lib.any mirrorRoute hostCfg.homelab.tailscaleServe.routes) "mirror Tailscale Serve route")
+        (check (aclSvc.serviceConfig.User == captureCfg.user && aclSvc.serviceConfig.Group == captureCfg.group)
+          "ACL repair user/group")
+        (check
+          (lib.hasInfix "/bin/flock --exclusive --timeout 30 --conflict-exit-code 75 ${lockFile} "
+            aclSvc.serviceConfig.ExecStart
+            && lib.hasInfix "/bin/github-mirror-acl-repair" aclSvc.serviceConfig.ExecStart
+            && lib.hasInfix "${captureRoot} ${aclMarker} ${daemonUser}" aclSvc.serviceConfig.ExecStart)
+          "ACL repair command")
+        (check (aclSvc.serviceConfig.TimeoutStartSec == 600) "ACL repair timeout")
         (check (path.wantedBy == [ "paths.target" ]) "path unit not installed")
         (check (path.pathConfig.PathChanged == spoolDir) "path unit PathChanged")
         (check (path.pathConfig.DirectoryNotEmpty == spoolDir) "path unit DirectoryNotEmpty")
