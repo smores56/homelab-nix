@@ -17,3 +17,7 @@
 # Never commit decrypted secrets or local keys
 *.dec.yaml
 *.agekey
+
+# Python bytecode
+__pycache__/
+*.pyc

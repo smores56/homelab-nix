@@ -1,8 +1,8 @@
 # sdlc tooling
 
-The stdlib-only `sdlc` state ledger CLI and checker. `state/skills/` holds the
-agent skills, and `state/hooks/` holds the pre-commit gate installer for state
-checkouts.
+The stdlib-only `sdlc` state ledger CLI and checker. `state/hooks/` holds the
+pre-commit gate installer for state checkouts; agent skills live in
+`modules/agents/files/skills/`.
 
 The package is built by Nix from `packages/sdlc/package.nix` and installed into
 Home Manager (`tools.nix`):

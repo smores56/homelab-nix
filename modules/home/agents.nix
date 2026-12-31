@@ -161,14 +161,14 @@
         };
         context = ./files/agents/AGENTS.md;
         skills = {
-          agents-run = ./files/agents/skills/agents-run;
-          design-brainstorm = ./files/agents/skills/design-brainstorm;
-          grill-me = ./files/agents/skills/grill-me;
-          research = ./files/agents/skills/research;
-          resolve-pr = ./files/agents/skills/resolve-pr;
-          review = ./files/agents/skills/review;
-          sdlc = ./files/agents/skills/sdlc;
-          test-driven-development = ./files/agents/skills/test-driven-development;
+          agents-run = ../agents/files/skills/agents-run;
+          design-brainstorm = ../agents/files/skills/design-brainstorm;
+          grill-me = ../agents/files/skills/grill-me;
+          research = ../agents/files/skills/research;
+          resolve-pr = ../agents/files/skills/resolve-pr;
+          review = ../agents/files/skills/review;
+          sdlc = ../agents/files/skills/sdlc;
+          test-driven-development = ../agents/files/skills/test-driven-development;
         };
       };
 
@@ -202,8 +202,8 @@
         target="${config.xdg.configHome}/opencode/plugins"
         run mkdir -p "$target"
         run rm -rf "$target/idle-compact" "$target/one-coordinator"
-        run cp -r ${./files/agents/plugins}/idle-compact "$target/idle-compact"
-        run cp -r ${./files/agents/plugins}/one-coordinator "$target/one-coordinator"
+        run cp -r ${../agents/files/opencode/plugins}/idle-compact "$target/idle-compact"
+        run cp -r ${../agents/files/opencode/plugins}/one-coordinator "$target/one-coordinator"
         run chmod -R u+w "$target/idle-compact" "$target/one-coordinator"
       '';
 
