@@ -1,6 +1,8 @@
-{ inputs, ... }:
+{ config, inputs, ... }:
 let
   inherit (inputs.nixpkgs) lib;
+
+  commonModule = config.flake.modules.nixos.agent-common;
 
   mbsyncConfigText =
     cfg: emailDir: ''
@@ -629,12 +631,278 @@ let
   cfg = collectors.homelab.agents.collectors;
 in
 {
+  guests.collectors = {
+    address = "10.0.0.25";
+    port = 18019;
+    domain = null;
+    user = null;
+    group = null;
+    hostModule = {
+      homelab.storage.stateDirs = [
+        {
+          path = "/var/lib/state/collectors";
+          mode = "0750";
+          user = "1000";
+          group = "1000";
+        }
+        {
+          path = "/var/lib/state/collectors/mbsync";
+          mode = "0750";
+          user = "1000";
+          group = "1000";
+        }
+        {
+          path = "/var/lib/state/collectors/vdirsyncer";
+          mode = "0750";
+          user = "1000";
+          group = "1000";
+        }
+        {
+          path = "/var/lib/state/collectors/ffs";
+          mode = "0750";
+          user = "1000";
+          group = "1000";
+        }
+        {
+          path = "/var/lib/state/collectors/beets";
+          mode = "0750";
+          user = "1000";
+          group = "1000";
+        }
+      ];
+      homelab.backups.jobs.feeds = {
+        sources = [
+          "/raw/email"
+          "/raw/calendar"
+          "/raw/finance"
+          "/raw/history"
+          "/raw/sdlc"
+          "/state/collectors"
+        ];
+      };
+      homelab.guestNetwork.egress = [ "collectors" ];
+      homelab.guestNetwork.mesh = [
+        {
+          from = "collectors";
+          to = "agent-gateway";
+          ports = [ 18012 ];
+        }
+      ];
+    };
+    module =
+      { ... }:
+      {
+        imports = [
+          collectorsModule
+          commonModule
+        ];
+        homelab.agents.collectors.mail.user = "sam.mohr@fastmail.com";
+        microvm.shares = [
+          {
+            proto = "virtiofs";
+            tag = "state";
+            source = "/var/lib/state/collectors";
+            mountPoint = "/var/lib/state/collectors";
+          }
+          {
+            proto = "virtiofs";
+            tag = "email";
+            source = "/var/srv/email";
+            mountPoint = "/srv/email";
+          }
+          {
+            proto = "virtiofs";
+            tag = "calendar";
+            source = "/var/srv/calendar";
+            mountPoint = "/srv/calendar";
+          }
+          {
+            proto = "virtiofs";
+            tag = "finance";
+            source = "/var/srv/finance";
+            mountPoint = "/srv/finance";
+          }
+          {
+            proto = "virtiofs";
+            tag = "history";
+            source = "/var/srv/history";
+            mountPoint = "/srv/history";
+          }
+          {
+            proto = "virtiofs";
+            tag = "music";
+            source = "/var/srv/music";
+            mountPoint = "/srv/music";
+          }
+          {
+            proto = "virtiofs";
+            tag = "sdlc";
+            source = "/var/srv/sdlc";
+            mountPoint = "/srv/sdlc";
+          }
+        ];
+      };
+    credentials = {
+      fastmail-mail-password = {
+        credential = "COLLECTORS_MAIL_PASSWORD";
+        sopsFile = ../../secrets/smortress/collectors.yaml;
+        key = "collectors-fastmail-mail-password";
+        format = "yaml";
+      };
+      fastmail-calendar-password = {
+        credential = "COLLECTORS_CAL_PASSWORD";
+        sopsFile = ../../secrets/smortress/collectors.yaml;
+        key = "collectors-fastmail-calendar-password";
+        format = "yaml";
+      };
+      simplefin-access-url = {
+        credential = "COLLECTORS_SIMPLEFIN_URL";
+        sopsFile = ../../secrets/smortress/collectors.yaml;
+        key = "collectors-simplefin-access-url";
+        format = "yaml";
+      };
+    };
+  };
+
   flake.modules.nixos.agent-collectors = collectorsModule;
 
   perSystem = { pkgs, ... }:
     let
       financePkg = pkgs.callPackage ../../packages/collectors-finance/package.nix { };
       joined = x: if builtins.isList x then lib.concatStringsSep " " x else x;
+      guestCfg = inputs.self.nixosConfigurations.collectors.config;
+      hostCfg = inputs.self.nixosConfigurations.smortress.config;
+      wiringCfg = guestCfg.homelab.agents.collectors;
+      ifaceFor = name:
+        (builtins.head inputs.self.nixosConfigurations.${name}.config.microvm.interfaces).id;
+      addressFor = name:
+        lib.head (
+          lib.splitString "/" (
+            builtins.head inputs.self.nixosConfigurations.${name}.config.systemd.network.networks."10-guest".address
+          )
+        );
+      egressRule = name:
+        ''iifname "${ifaceFor name}" ip saddr ${addressFor name} ip daddr != 10.0.0.0/24 accept'';
+      meshRule = from: to: ports:
+        ''iifname "${ifaceFor from}" ip saddr ${addressFor from} ip daddr ${addressFor to} tcp dport { ${lib.concatMapStringsSep ", " toString ports} } accept'';
+      credentialFiles = lib.attrByPath [ "microvm" "credentialFiles" ] { } guestCfg;
+      expectedCredentials = {
+        fastmail-mail-password = {
+          credential = "COLLECTORS_MAIL_PASSWORD";
+          key = "collectors-fastmail-mail-password";
+        };
+        fastmail-calendar-password = {
+          credential = "COLLECTORS_CAL_PASSWORD";
+          key = "collectors-fastmail-calendar-password";
+        };
+        simplefin-access-url = {
+          credential = "COLLECTORS_SIMPLEFIN_URL";
+          key = "collectors-simplefin-access-url";
+        };
+      };
+      secretOk = attr:
+        let
+          name = "collectors-${attr}";
+          secret = hostCfg.sops.secrets.${name};
+        in
+        builtins.hasAttr name hostCfg.sops.secrets
+        && secret.key == expectedCredentials.${attr}.key
+        && secret.format == "yaml"
+        && secret.owner == "microvm"
+        && secret.mode == "0400"
+        && secret.restartUnits == [ "microvm@collectors.service" ]
+        && lib.hasSuffix "secrets/smortress/collectors.yaml" (toString secret.sopsFile);
+      credentialOk = attr:
+        credentialFiles.${expectedCredentials.${attr}.credential} or null
+        == "/run/secrets/collectors-${attr}";
+      expectedShares = [
+        {
+          proto = "virtiofs";
+          tag = "state";
+          source = "/var/lib/state/collectors";
+          mountPoint = "/var/lib/state/collectors";
+          readOnly = false;
+        }
+        {
+          proto = "virtiofs";
+          tag = "email";
+          source = "/var/srv/email";
+          mountPoint = "/srv/email";
+          readOnly = false;
+        }
+        {
+          proto = "virtiofs";
+          tag = "calendar";
+          source = "/var/srv/calendar";
+          mountPoint = "/srv/calendar";
+          readOnly = false;
+        }
+        {
+          proto = "virtiofs";
+          tag = "finance";
+          source = "/var/srv/finance";
+          mountPoint = "/srv/finance";
+          readOnly = false;
+        }
+        {
+          proto = "virtiofs";
+          tag = "history";
+          source = "/var/srv/history";
+          mountPoint = "/srv/history";
+          readOnly = false;
+        }
+        {
+          proto = "virtiofs";
+          tag = "music";
+          source = "/var/srv/music";
+          mountPoint = "/srv/music";
+          readOnly = false;
+        }
+        {
+          proto = "virtiofs";
+          tag = "sdlc";
+          source = "/var/srv/sdlc";
+          mountPoint = "/srv/sdlc";
+          readOnly = false;
+        }
+      ];
+      wiringOk =
+        lib.all (x: x) [
+          (lib.all (rule: lib.elem rule hostCfg.systemd.tmpfiles.rules) [
+            "d /var/lib/state/collectors 0750 1000 1000 -"
+            "d /var/lib/state/collectors/mbsync 0750 1000 1000 -"
+            "d /var/lib/state/collectors/vdirsyncer 0750 1000 1000 -"
+            "d /var/lib/state/collectors/ffs 0750 1000 1000 -"
+            "d /var/lib/state/collectors/beets 0750 1000 1000 -"
+          ])
+          (hostCfg.homelab.backups.jobs.feeds.sources == [
+            "/raw/email"
+            "/raw/calendar"
+            "/raw/finance"
+            "/raw/history"
+            "/raw/sdlc"
+            "/state/collectors"
+          ])
+          (hostCfg.services.restic.backups.feeds-r2.paths == [
+            "/raw/email"
+            "/raw/calendar"
+            "/raw/finance"
+            "/raw/history"
+            "/raw/sdlc"
+            "/state/collectors"
+          ])
+          (lib.elem "collectors" hostCfg.homelab.guestNetwork.egress)
+          (lib.any (
+            m: m.from == "collectors" && m.to == "agent-gateway" && m.ports == [ 18012 ]
+          ) hostCfg.homelab.guestNetwork.mesh)
+          (lib.hasInfix (egressRule "collectors") hostCfg.networking.firewall.extraForwardRules)
+          (lib.hasInfix (meshRule "collectors" "agent-gateway" [ 18012 ]) hostCfg.networking.firewall.extraForwardRules)
+          (lib.all secretOk (builtins.attrNames expectedCredentials))
+          (lib.all credentialOk (builtins.attrNames expectedCredentials))
+          (map (s: {
+            inherit (s) proto tag source mountPoint readOnly;
+          }) guestCfg.microvm.shares == expectedShares)
+        ];
       checked = [
         {
           name = "defaults";
@@ -796,6 +1064,13 @@ in
       checks.agents-collectors = pkgs.writeText "check-agents-collectors" (
         if ok then "ok\n" else throw "agents-collectors check failed: ${lib.concatStringsSep ", " failed}"
       );
+      checks.agents-collectors-wiring =
+        if wiringCfg.mail.user != "sam.mohr@fastmail.com" || wiringCfg.calendar.user != "sam.mohr@fastmail.com" then
+          throw "agents-collectors-wiring check failed: mail.user=${wiringCfg.mail.user} calendar.user=${wiringCfg.calendar.user}"
+        else
+          pkgs.writeText "check-agents-collectors-wiring" (
+            if wiringOk then "ok\n" else throw "agents-collectors-wiring check failed"
+          );
       checks.agents-collectors-finance = pkgs.runCommand "check-agents-collectors-finance" {
         nativeBuildInputs = [
           financePkg

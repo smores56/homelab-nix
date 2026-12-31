@@ -34,16 +34,6 @@ let
     github = {
       sources = [ "/raw/github" ];
     };
-    feeds = {
-      sources = [
-        "/raw/email"
-        "/raw/calendar"
-        "/raw/finance"
-        "/raw/history"
-        "/raw/sdlc"
-        "/state/collectors"
-      ];
-    };
   };
 
   mkSnapshotScript =

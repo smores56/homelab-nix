@@ -35,9 +35,7 @@
                 builtins.head config.microvm.vms.${name}.evaluatedConfig.config.systemd.network.networks."10-guest".address
               )
             );
-          egressGuests = [
-            "collectors"
-          ];
+          egressGuests = [ ];
           egressRules = lib.concatMapStrings (name: ''
             iifname "${guestIface name}" ip saddr ${guestAddress name} ip daddr != 10.0.0.0/24 accept
           '') egressGuests;
@@ -136,9 +134,6 @@
               sopsFile = ../../secrets/smortress/backups.yaml;
               format = "yaml";
             };
-            collectors-fastmail-mail-password = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
-            collectors-fastmail-calendar-password = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
-            collectors-simplefin-access-url = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
             warpgate-admin-password = guestSecret "warpgate" ../../secrets/smortress/warpgate.yaml;
             warpgate-admin-token = guestSecret "warpgate" ../../secrets/smortress/warpgate.yaml;
             warpgate-encryption-keys = guestSecret "warpgate" ../../secrets/smortress/warpgate.yaml;

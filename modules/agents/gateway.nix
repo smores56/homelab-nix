@@ -480,11 +480,6 @@ in
           to = "immich";
           ports = [ 2283 ];
         }
-        {
-          from = "collectors";
-          to = "agent-gateway";
-          ports = [ 18012 ];
-        }
       ];
     };
     module =

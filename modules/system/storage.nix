@@ -40,11 +40,6 @@ let
       ];
 
       legacyStateDirs = [
-        { path = "/var/lib/state/collectors"; mode = "0750"; user = "1000"; group = "1000"; }
-        { path = "/var/lib/state/collectors/mbsync"; mode = "0750"; user = "1000"; group = "1000"; }
-        { path = "/var/lib/state/collectors/vdirsyncer"; mode = "0750"; user = "1000"; group = "1000"; }
-        { path = "/var/lib/state/collectors/ffs"; mode = "0750"; user = "1000"; group = "1000"; }
-        { path = "/var/lib/state/collectors/beets"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/agent"; mode = "0755"; user = "root"; group = "root"; }
         { path = "/var/lib/state/warpgate"; mode = "0750"; user = "1000"; group = "1000"; }
       ];
