@@ -19,9 +19,8 @@
       (
         { pkgs, lib, config, ... }:
         let
-          smortressSecrets = ../../secrets/smortress.yaml;
-          guestSecret = guest: {
-            sopsFile = smortressSecrets;
+          guestSecret = guest: sopsFile: {
+            inherit sopsFile;
             format = "yaml";
             owner = "microvm";
             mode = "0400";
@@ -143,51 +142,51 @@
 
           sops.secrets = {
             cache-signing-key = {
-              sopsFile = ../../secrets/cache.yaml;
+              sopsFile = ../../secrets/smortress/cache.yaml;
               format = "yaml";
               restartUnits = [ "harmonia.service" ];
             };
             host-jobs-github-token = {
-              sopsFile = smortressSecrets;
+              sopsFile = ../../secrets/smortress/github-capture.yaml;
               format = "yaml";
               restartUnits = [ "github-capture.service" ];
             };
             deploy-notify = {
-              sopsFile = smortressSecrets;
+              sopsFile = ../../secrets/smortress/deploy.yaml;
               format = "yaml";
             };
             restic-password = {
-              sopsFile = smortressSecrets;
+              sopsFile = ../../secrets/smortress/backups.yaml;
               format = "yaml";
             };
             restic-r2-environment = {
-              sopsFile = smortressSecrets;
+              sopsFile = ../../secrets/smortress/backups.yaml;
               format = "yaml";
             };
             beszel-agent-key = {
-              sopsFile = smortressSecrets;
+              sopsFile = ../../secrets/smortress/beszel.yaml;
               format = "yaml";
               restartUnits = [ "beszel-agent.service" ];
             };
             beszel-agent-token = {
-              sopsFile = smortressSecrets;
+              sopsFile = ../../secrets/smortress/beszel.yaml;
               format = "yaml";
               restartUnits = [ "beszel-agent.service" ];
             };
-            immich-db-password = guestSecret "immich";
-            agent-coding-password = guestSecret "agent-coding";
-            agent-assistant-password = guestSecret "agent-assistant";
-            agent-coding-github-token = guestSecret "agent-gateway";
-            agent-immich-api-key = guestSecret "agent-gateway";
-            agent-tinyfish-api-key = guestSecret "agent-gateway";
-            collectors-fastmail-mail-password = guestSecret "collectors";
-            collectors-fastmail-calendar-password = guestSecret "collectors";
-            collectors-simplefin-access-url = guestSecret "collectors";
-            warpgate-admin-password = guestSecret "warpgate";
-            warpgate-admin-token = guestSecret "warpgate";
-            warpgate-encryption-keys = guestSecret "warpgate";
-            root-access-password-hash = guestSecret "warpgate";
-            root-access-totp-secret = guestSecret "warpgate";
+            immich-db-password = guestSecret "immich" ../../secrets/smortress/immich.yaml;
+            agent-coding-password = guestSecret "agent-coding" ../../secrets/smortress/agent-coding.yaml;
+            agent-assistant-password = guestSecret "agent-assistant" ../../secrets/smortress/agent-assistant.yaml;
+            agent-coding-github-token = guestSecret "agent-gateway" ../../secrets/smortress/agent-gateway.yaml;
+            agent-immich-api-key = guestSecret "agent-gateway" ../../secrets/smortress/agent-gateway.yaml;
+            agent-tinyfish-api-key = guestSecret "agent-gateway" ../../secrets/smortress/agent-gateway.yaml;
+            collectors-fastmail-mail-password = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
+            collectors-fastmail-calendar-password = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
+            collectors-simplefin-access-url = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
+            warpgate-admin-password = guestSecret "warpgate" ../../secrets/smortress/warpgate.yaml;
+            warpgate-admin-token = guestSecret "warpgate" ../../secrets/smortress/warpgate.yaml;
+            warpgate-encryption-keys = guestSecret "warpgate" ../../secrets/smortress/warpgate.yaml;
+            root-access-password-hash = guestSecret "warpgate" ../../secrets/smortress/root-access.yaml;
+            root-access-totp-secret = guestSecret "warpgate" ../../secrets/smortress/root-access.yaml;
           };
 
           homelab.tailscaleServe.routes = [

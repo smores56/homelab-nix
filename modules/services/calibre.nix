@@ -187,7 +187,7 @@ in
     module = guestModule;
     credentials.admin-password = {
       credential = "CALIBRE_ADMIN_PASSWORD";
-      sopsFile = ../../secrets/smortress.yaml;
+      sopsFile = ../../secrets/smortress/calibre.yaml;
       key = "calibre-admin-password";
       format = "yaml";
     };

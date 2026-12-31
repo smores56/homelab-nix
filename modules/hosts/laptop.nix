@@ -14,7 +14,7 @@
         };
         sops.secrets = {
           deploy-notify = {
-            sopsFile = ../../secrets/smorespro.yaml;
+            sopsFile = ../../secrets/smorespro/deploy.yaml;
             format = "yaml";
           };
         };
