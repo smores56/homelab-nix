@@ -36,6 +36,7 @@ let
     "raw.githubusercontent.com"
     "objects.githubusercontent.com"
     "release-assets.githubusercontent.com"
+    "github-cloud.s3.amazonaws.com"
     "accounts.firefox.com"
     "api.accounts.firefox.com"
     "oauth.accounts.firefox.com"
@@ -1027,12 +1028,13 @@ in
           (cfg.codingTools == [ "search" ])
           (builtins.length cfg.assistantTools == 8)
           (builtins.length cfg.codingTools == 1)
-          (builtins.length cfg.egressHosts == 19)
+          (builtins.length cfg.egressHosts == 20)
           (lib.elem "sync-1.services.mozilla.com" cfg.egressHosts)
           (lib.elem "agent.tinyfish.ai" cfg.egressHosts)
           (lib.elem "github.com" cfg.egressHosts)
           (lib.elem "api.github.com" cfg.egressHosts)
           (lib.elem "codeload.github.com" cfg.egressHosts)
+          (lib.elem "github-cloud.s3.amazonaws.com" cfg.egressHosts)
           (!lib.elem "apk.cgr.dev" cfg.egressHosts)
           (lib.any (r: r.allow == ''mcp.tool.name == "immich_album_list"'') assistantEndpoint.policies.mcpAuthorization.rules)
           (builtins.length assistantEndpoint.targets == 2)
