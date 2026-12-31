@@ -1,6 +1,8 @@
-{ inputs, ... }:
+{ config, inputs, ... }:
 let
   inherit (inputs.nixpkgs) lib;
+
+  commonModule = config.flake.modules.nixos.agent-common;
 
   assistantToolNames = [
     "immich_album_list"
@@ -442,22 +444,6 @@ let
       };
     };
 
-  gatewayCredentialsModule =
-    { ... }:
-    {
-      microvm.credentialFiles.AGENT_CODING_GITHUB_TOKEN = "/run/secrets/agent-coding-github-token";
-    };
-
-  gatewayHostModule = {
-    sops.secrets.agent-coding-github-token = {
-      sopsFile = ../../secrets/smortress/agent-gateway.yaml;
-      format = "yaml";
-      owner = "microvm";
-      mode = "0400";
-      restartUnits = [ "microvm@agent-gateway.service" ];
-    };
-  };
-
   testSystem = lib.nixosSystem {
     system = "x86_64-linux";
     modules = [
@@ -480,13 +466,106 @@ let
   yaml = lib.generators.toYAML { };
 in
 {
+  guests.agent-gateway = {
+    address = "10.0.0.22";
+    port = 18011;
+    domain = null;
+    user = null;
+    group = null;
+    hostModule = {
+      homelab.guestNetwork.egress = [ "agent-gateway" ];
+      homelab.guestNetwork.mesh = [
+        {
+          from = "agent-gateway";
+          to = "immich";
+          ports = [ 2283 ];
+        }
+        {
+          from = "collectors";
+          to = "agent-gateway";
+          ports = [ 18012 ];
+        }
+      ];
+    };
+    module =
+      { ... }:
+      {
+        imports = [
+          gatewayModule
+          commonModule
+        ];
+      };
+    credentials = {
+      coding-github-token = {
+        credential = "AGENT_CODING_GITHUB_TOKEN";
+        sopsFile = ../../secrets/smortress/agent-gateway.yaml;
+        key = "agent-coding-github-token";
+        format = "yaml";
+      };
+      immich-api-key = {
+        credential = "AGENT_IMMICH_API_KEY";
+        sopsFile = ../../secrets/smortress/agent-gateway.yaml;
+        key = "agent-immich-api-key";
+        format = "yaml";
+      };
+      tinyfish-api-key = {
+        credential = "AGENT_TINYFISH_API_KEY";
+        sopsFile = ../../secrets/smortress/agent-gateway.yaml;
+        key = "agent-tinyfish-api-key";
+        format = "yaml";
+      };
+    };
+  };
+
   flake.modules.nixos.agent-gateway = gatewayModule;
-  flake.modules.nixos.agent-gateway-credentials = gatewayCredentialsModule;
-  flake.modules.nixos.agent-gateway-host = gatewayHostModule;
 
   perSystem = { pkgs, ... }:
     let
       pkg = pkgs.callPackage ../../packages/agentgateway/package.nix { };
+      guestCfg = inputs.self.nixosConfigurations.agent-gateway.config;
+      hostCfg = inputs.self.nixosConfigurations.smortress.config;
+      ifaceFor = name:
+        (builtins.head inputs.self.nixosConfigurations.${name}.config.microvm.interfaces).id;
+      addressFor = name:
+        lib.head (
+          lib.splitString "/" (
+            builtins.head inputs.self.nixosConfigurations.${name}.config.systemd.network.networks."10-guest".address
+          )
+        );
+      egressRule = name:
+        ''iifname "${ifaceFor name}" ip saddr ${addressFor name} ip daddr != 10.0.0.0/24 accept'';
+      meshRule = from: to: ports:
+        ''iifname "${ifaceFor from}" ip saddr ${addressFor from} ip daddr ${addressFor to} tcp dport { ${lib.concatMapStringsSep ", " toString ports} } accept'';
+      credentialFiles = lib.attrByPath [ "microvm" "credentialFiles" ] { } guestCfg;
+      expectedCredentials = {
+        coding-github-token = {
+          credential = "AGENT_CODING_GITHUB_TOKEN";
+          key = "agent-coding-github-token";
+        };
+        immich-api-key = {
+          credential = "AGENT_IMMICH_API_KEY";
+          key = "agent-immich-api-key";
+        };
+        tinyfish-api-key = {
+          credential = "AGENT_TINYFISH_API_KEY";
+          key = "agent-tinyfish-api-key";
+        };
+      };
+      secretOk = attr:
+        let
+          name = "agent-gateway-${attr}";
+          secret = hostCfg.sops.secrets.${name};
+        in
+        builtins.hasAttr name hostCfg.sops.secrets
+        && secret.key == expectedCredentials.${attr}.key
+        && secret.format == "yaml"
+        && secret.owner == "microvm"
+        && secret.mode == "0400"
+        && secret.restartUnits == [ "microvm@agent-gateway.service" ]
+        && lib.hasSuffix "secrets/smortress/agent-gateway.yaml" (toString secret.sopsFile);
+      credentialOk = attr:
+        credentialFiles.${expectedCredentials.${attr}.credential} or null
+        == "/run/secrets/agent-gateway-${attr}";
       ok =
         lib.all (x: x) [
           (cfg.mcpPort == 18011)
@@ -532,6 +611,18 @@ in
           (lib.elem 18011 gateway.networking.firewall.allowedTCPPorts)
           (lib.elem 18012 gateway.networking.firewall.allowedTCPPorts)
           (!lib.hasInfix "/run/secrets" (builtins.toJSON broker))
+          (lib.elem "agent-gateway" hostCfg.homelab.guestNetwork.egress)
+          (lib.any (
+            m: m.from == "agent-gateway" && m.to == "immich" && m.ports == [ 2283 ]
+          ) hostCfg.homelab.guestNetwork.mesh)
+          (lib.any (
+            m: m.from == "collectors" && m.to == "agent-gateway" && m.ports == [ 18012 ]
+          ) hostCfg.homelab.guestNetwork.mesh)
+          (lib.hasInfix (egressRule "agent-gateway") hostCfg.networking.firewall.extraForwardRules)
+          (lib.hasInfix (meshRule "agent-gateway" "immich" [ 2283 ]) hostCfg.networking.firewall.extraForwardRules)
+          (lib.hasInfix (meshRule "collectors" "agent-gateway" [ 18012 ]) hostCfg.networking.firewall.extraForwardRules)
+          (lib.all secretOk (builtins.attrNames expectedCredentials))
+          (lib.all credentialOk (builtins.attrNames expectedCredentials))
         ];
     in
     {

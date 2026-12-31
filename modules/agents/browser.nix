@@ -1,6 +1,8 @@
-{ inputs, ... }:
+{ config, inputs, ... }:
 let
   inherit (inputs.nixpkgs) lib;
+
+  commonModule = config.flake.modules.nixos.agent-common;
 
   # New headless Chromium ignores --remote-debugging-address and binds CDP to
   # loopback only. A local listener on cfg.port forwards to Chromium's loopback
@@ -186,10 +188,37 @@ let
   proxyExec = browser.systemd.services."browser-proxy".serviceConfig.ExecStart;
 in
 {
+  guests.agent-browser = {
+    address = "10.0.0.23";
+    port = 9222;
+    domain = null;
+    mem = 2304;
+    vcpu = 2;
+    user = null;
+    group = null;
+    hostModule = {
+      homelab.guestNetwork.egress = [ "agent-browser" ];
+    };
+    module =
+      { ... }:
+      {
+        imports = [ browserModule commonModule ];
+      };
+  };
+
   flake.modules.nixos.agent-browser = browserModule;
 
   perSystem = { pkgs, ... }:
     let
+      hostCfg = inputs.self.nixosConfigurations.smortress.config;
+      ifaceFor = name:
+        (builtins.head inputs.self.nixosConfigurations.${name}.config.microvm.interfaces).id;
+      addressFor = name:
+        lib.head (
+          lib.splitString "/" (
+            builtins.head inputs.self.nixosConfigurations.${name}.config.systemd.network.networks."10-guest".address
+          )
+        );
       ok =
         lib.all (x: x) [
           browser.systemd.services.browser.enable
@@ -211,6 +240,10 @@ in
           (builtins.hasAttr "browser-proxy" browser.systemd.services)
           (lib.hasInfix "TCP-LISTEN:9222,bind=0.0.0.0,reuseaddr,fork" proxyExec)
           (lib.hasInfix "TCP:127.0.0.1:9223" proxyExec)
+          (lib.elem "agent-browser" hostCfg.homelab.guestNetwork.egress)
+          (lib.hasInfix
+            ''iifname "${ifaceFor "agent-browser"}" ip saddr ${addressFor "agent-browser"} ip daddr != 10.0.0.0/24 accept''
+            hostCfg.networking.firewall.extraForwardRules)
         ];
     in
     {

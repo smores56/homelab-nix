@@ -36,16 +36,11 @@
               )
             );
           egressGuests = [
-            "agent-gateway"
-            "agent-browser"
             "collectors"
           ];
           egressRules = lib.concatMapStrings (name: ''
             iifname "${guestIface name}" ip saddr ${guestAddress name} ip daddr != 10.0.0.0/24 accept
           '') egressGuests;
-          meshRule = from: to: ports: ''
-            iifname "${guestIface from}" ip saddr ${guestAddress from} ip daddr ${guestAddress to} tcp dport { ${lib.concatMapStringsSep ", " toString ports} } accept
-          '';
           warpgateRules = ''
             iifname "${guestIface "warpgate"}" ip saddr ${guestAddress "warpgate"} ip daddr 100.64.0.0/10 tcp dport 22 accept
             iifname "${guestIface "warpgate"}" ip saddr ${guestAddress "warpgate"} ip daddr { 1.1.1.1, 8.8.8.8 } udp dport 53 accept
@@ -65,12 +60,11 @@
           networking.firewall.interfaces.${guestIface "warpgate"}.allowedTCPPorts = [ 22 ];
 
           # The guests share one /24 on separate taps; the host is the only
-          # router. filterForward drops all other forwarding. Coding, assistant
-          # and inference have no egress path of their own.
+          # router. filterForward drops all other forwarding. Coding and
+          # assistant have no egress path of their own.
           networking.firewall.extraForwardRules = lib.concatStrings [
             egressRules
             warpgateRules
-            (meshRule "collectors" "agent-gateway" [ 18012 ])
           ];
 
           networking.nftables.tables.homelab_guest_nat = {
@@ -142,7 +136,6 @@
               sopsFile = ../../secrets/smortress/backups.yaml;
               format = "yaml";
             };
-            agent-tinyfish-api-key = guestSecret "agent-gateway" ../../secrets/smortress/agent-gateway.yaml;
             collectors-fastmail-mail-password = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
             collectors-fastmail-calendar-password = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
             collectors-simplefin-access-url = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;

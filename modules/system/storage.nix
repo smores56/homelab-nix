@@ -51,10 +51,6 @@ let
 
       legacyCacheDirs = [
         { path = "/var/lib/cache"; mode = "0755"; user = "root"; group = "root"; }
-        { path = "/var/lib/cache/agent"; mode = "0755"; user = "root"; group = "root"; }
-        # The inference guest's llama-cpp service runs as a DynamicUser, so
-        # it needs other-execute on the directory to read the 0644 model files.
-        { path = "/var/lib/cache/agent/model"; mode = "0751"; user = "1000"; group = "1000"; }
       ];
 
       mkDirs = dirs: map (d: dir d.path d.mode d.user d.group) dirs;
@@ -272,8 +268,6 @@ in
         throw "storage check failed: sanoid must be disabled"
       else if !(hasRule "d /.snapshots 0700 root root") then
         throw "storage check failed: snapshots tmpfiles rule"
-      else if !(hasRule "d /var/lib/cache/agent/model 0751 1000 1000") then
-        throw "storage check failed: inference model traversal mode"
       else if !(hasRule "d /var/srv 0751 root root") then
         throw "storage check failed: /var/srv must be root-owned so raw groups cannot be renamed"
       else if !(hasRule "d /var/lib/state 0751 root root") then

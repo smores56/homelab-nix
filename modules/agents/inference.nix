@@ -2,6 +2,9 @@
 let
   inherit (inputs.nixpkgs) lib;
 
+  gpuGuestModule = config.flake.modules.nixos.gpu-guest;
+  commonModule = config.flake.modules.nixos.agent-common;
+
   inferenceModule =
     { config, lib, pkgs, ... }:
     let
@@ -193,6 +196,13 @@ let
       };
     };
 
+  agentInferenceModule = {
+    imports = [
+      gpuGuestModule
+      inferenceModule
+    ];
+  };
+
   testBase = {
     system.stateVersion = "26.05";
     fileSystems."/" = {
@@ -241,15 +251,50 @@ let
   cpuExec = cpu.systemd.services.llama-cpp.serviceConfig.ExecStart;
 in
 {
-  flake.modules.nixos.agent-inference = {
-    imports = [
-      config.flake.modules.nixos.gpu-guest
-      inferenceModule
-    ];
+  guests.inference = {
+    address = "10.0.0.24";
+    port = 8080;
+    domain = null;
+    mem = 8192;
+    vcpu = 4;
+    user = null;
+    group = null;
+    hostModule = {
+      homelab.storage.cacheDirs = [
+        {
+          path = "/var/lib/cache/agent";
+          mode = "0755";
+          user = "root";
+          group = "root";
+        }
+        {
+          path = "/var/lib/cache/agent/model";
+          mode = "0751";
+          user = "1000";
+          group = "1000";
+        }
+      ];
+    };
+    module =
+      { ... }:
+      {
+        imports = [
+          agentInferenceModule
+          commonModule
+        ];
+        # GPU PCI addresses verified in IOMMU group 16 on smortress.
+        homelab.agents.inference.pciDevices = [
+          "0000:08:00.0"
+          "0000:08:00.1"
+        ];
+      };
   };
+
+  flake.modules.nixos.agent-inference = agentInferenceModule;
 
   perSystem = { pkgs, ... }:
     let
+      hostCfg = inputs.self.nixosConfigurations.smortress.config;
       ok =
         lib.all (x: x) [
           gpu.services.llama-cpp.enable
@@ -283,6 +328,8 @@ in
           (lib.any (s: s.mountPoint == "/models" && s.readOnly) gpu.microvm.shares)
           (lib.elem "/models" gpu.systemd.services.llama-cpp.unitConfig.RequiresMountsFor)
           (lib.elem "/models" cpu.systemd.services.llama-cpp.unitConfig.RequiresMountsFor)
+          (lib.elem "d /var/lib/cache/agent 0755 root root -" hostCfg.systemd.tmpfiles.rules)
+          (lib.elem "d /var/lib/cache/agent/model 0751 1000 1000 -" hostCfg.systemd.tmpfiles.rules)
         ];
     in
     {
@@ -292,5 +339,38 @@ in
           cpu = cpu.systemd.services.llama-cpp.unitConfig.RequiresMountsFor or null;
         }}"
       );
+
+      checks.agents-gpu-wiring =
+        let
+          guest = inputs.self.nixosConfigurations.inference.config;
+          host = inputs.self.nixosConfigurations.smortress.config;
+          gpuPaths = [
+            "0000:08:00.0"
+            "0000:08:00.1"
+          ];
+          gpuWiringOk =
+            lib.all (x: x) [
+              (guest.homelab.agents.inference.mode == "gpu")
+              (guest.homelab.agents.inference.pciDevices == gpuPaths)
+              (guest.homelab.gpu.guest.enable == true)
+              (guest.nixpkgs.config.cudaCapabilities == [ "8.6" ])
+              (map (d: d.path) guest.microvm.devices == gpuPaths)
+              (lib.elem "nvidia" guest.services.xserver.videoDrivers)
+              (host.homelab.gpu.host.enable == true)
+              (host.homelab.gpu.host.iommu == "amd")
+              (host.homelab.gpu.host.deviceIds == [
+                "10de:2204"
+                "10de:1aef"
+              ])
+              (lib.elem "amd_iommu=on" host.boot.kernelParams)
+              (lib.elem "iommu=pt" host.boot.kernelParams)
+              (lib.elem "vfio-pci.ids=10de:2204,10de:1aef" host.boot.kernelParams)
+              (!lib.elem "nvidia" host.services.xserver.videoDrivers)
+            ];
+        in
+        if gpuWiringOk then
+          pkgs.writeText "check-agents-gpu-wiring" "ok\n"
+        else
+          throw "agents-gpu-wiring check failed";
     };
 }

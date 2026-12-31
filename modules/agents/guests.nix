@@ -1,92 +1,9 @@
 { config, inputs, lib, ... }:
 let
-  gatewayModule = config.flake.modules.nixos.agent-gateway;
-  gatewayCredentialsModule = config.flake.modules.nixos.agent-gateway-credentials;
-  gatewayHostModule = config.flake.modules.nixos.agent-gateway-host;
-  browserModule = config.flake.modules.nixos.agent-browser;
-  inferenceModule = config.flake.modules.nixos.agent-inference;
+  commonModule = config.flake.modules.nixos.agent-common;
   collectorsModule = config.flake.modules.nixos.agent-collectors;
-
-  agentHosts = ''
-    10.0.0.22 agent-gateway
-    10.0.0.23 agent-browser
-    10.0.0.24 inference
-    10.0.0.50 warpgate
-  '';
 in
 {
-  guests.agent-gateway = {
-    address = "10.0.0.22";
-    port = 18011;
-    domain = null;
-    user = null;
-    group = null;
-    hostModule = {
-      imports = [ gatewayHostModule ];
-      homelab.guestNetwork.mesh = [
-        {
-          from = "agent-gateway";
-          to = "immich";
-          ports = [ 2283 ];
-        }
-      ];
-      sops.secrets.agent-immich-api-key = {
-        sopsFile = ../../secrets/smortress/agent-gateway.yaml;
-        format = "yaml";
-        owner = "microvm";
-        mode = "0400";
-        restartUnits = [ "microvm@agent-gateway.service" ];
-      };
-    };
-    module =
-      { ... }:
-      {
-        imports = [
-          gatewayModule
-          gatewayCredentialsModule
-        ];
-        microvm.credentialFiles = {
-          AGENT_IMMICH_API_KEY = "/run/secrets/agent-immich-api-key";
-          AGENT_TINYFISH_API_KEY = "/run/secrets/agent-tinyfish-api-key";
-        };
-      };
-  };
-
-  guests.agent-browser = {
-    address = "10.0.0.23";
-    port = 9222;
-    domain = null;
-    mem = 2304;
-    vcpu = 2;
-    user = null;
-    group = null;
-    module =
-      { ... }:
-      {
-        imports = [ browserModule ];
-      };
-  };
-
-  guests.inference = {
-    address = "10.0.0.24";
-    port = 8080;
-    domain = null;
-    mem = 8192;
-    vcpu = 4;
-    user = null;
-    group = null;
-    module =
-      { ... }:
-      {
-        imports = [ inferenceModule ];
-        # GPU PCI addresses verified in IOMMU group 16 on smortress.
-        homelab.agents.inference.pciDevices = [
-          "0000:08:00.0"
-          "0000:08:00.1"
-        ];
-      };
-  };
-
   guests.collectors = {
     address = "10.0.0.25";
     port = 18019;
@@ -96,9 +13,11 @@ in
     module =
       { ... }:
       {
-        imports = [ collectorsModule ];
+        imports = [
+          collectorsModule
+          commonModule
+        ];
         homelab.agents.collectors.mail.user = "sam.mohr@fastmail.com";
-        networking.extraHosts = agentHosts;
         microvm.credentialFiles = {
           COLLECTORS_MAIL_PASSWORD = "/run/secrets/collectors-fastmail-mail-password";
           COLLECTORS_CAL_PASSWORD = "/run/secrets/collectors-fastmail-calendar-password";
@@ -161,39 +80,5 @@ in
           pkgs.writeText "check-agents-collectors-wiring" "ok\n"
         else
           throw "agents-collectors-wiring check failed: mail.user=${cfg.mail.user} calendar.user=${cfg.calendar.user}";
-
-      checks.agents-gpu-wiring =
-        let
-          guest = inputs.self.nixosConfigurations.inference.config;
-          host = inputs.self.nixosConfigurations.smortress.config;
-          lib = inputs.nixpkgs.lib;
-          gpuPaths = [
-            "0000:08:00.0"
-            "0000:08:00.1"
-          ];
-          ok =
-            lib.all (x: x) [
-              (guest.homelab.agents.inference.mode == "gpu")
-              (guest.homelab.agents.inference.pciDevices == gpuPaths)
-              (guest.homelab.gpu.guest.enable == true)
-              (guest.nixpkgs.config.cudaCapabilities == [ "8.6" ])
-              (map (d: d.path) guest.microvm.devices == gpuPaths)
-              (lib.elem "nvidia" guest.services.xserver.videoDrivers)
-              (host.homelab.gpu.host.enable == true)
-              (host.homelab.gpu.host.iommu == "amd")
-              (host.homelab.gpu.host.deviceIds == [
-                "10de:2204"
-                "10de:1aef"
-              ])
-              (lib.elem "amd_iommu=on" host.boot.kernelParams)
-              (lib.elem "iommu=pt" host.boot.kernelParams)
-              (lib.elem "vfio-pci.ids=10de:2204,10de:1aef" host.boot.kernelParams)
-              (!lib.elem "nvidia" host.services.xserver.videoDrivers)
-            ];
-        in
-        if ok then
-          pkgs.writeText "check-agents-gpu-wiring" "ok\n"
-        else
-          throw "agents-gpu-wiring check failed";
     };
 }
