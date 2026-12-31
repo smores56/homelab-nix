@@ -428,6 +428,15 @@ in
       packages.dolt = dolt;
       checks.beads-package = beads;
       checks.dolt-package = dolt;
+      checks.beads-migration = pkgs.runCommand "check-beads-migration" {
+        nativeBuildInputs = [ pkgs.python3 ];
+      } ''
+        mkdir -p work/tests
+        cp ${../../packages/beads/migrate.py} work/migrate.py
+        cp ${../../packages/beads/tests/test_migrate.py} work/tests/test_migrate.py
+        (cd work/tests && python3 -m unittest -v test_migrate)
+        touch $out
+      '';
       checks.service-sdlc =
         if failed == [ ] then
           pkgs.writeText "check-service-sdlc" "ok\n"
