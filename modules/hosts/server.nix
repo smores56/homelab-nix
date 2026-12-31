@@ -17,80 +17,11 @@
     ]) ++ [
       { networking.hostName = "smortress"; }
       (
-        { pkgs, lib, config, ... }:
-        let
-          guestSecret = guest: sopsFile: {
-            inherit sopsFile;
-            format = "yaml";
-            owner = "microvm";
-            mode = "0400";
-            restartUnits = [ "microvm@${guest}.service" ];
-          };
-
-          guestIface = name:
-            (builtins.head config.microvm.vms.${name}.evaluatedConfig.config.microvm.interfaces).id;
-          guestAddress = name:
-            lib.head (
-              lib.splitString "/" (
-                builtins.head config.microvm.vms.${name}.evaluatedConfig.config.systemd.network.networks."10-guest".address
-              )
-            );
-          egressGuests = [ ];
-          egressRules = lib.concatMapStrings (name: ''
-            iifname "${guestIface name}" ip saddr ${guestAddress name} ip daddr != 10.0.0.0/24 accept
-          '') egressGuests;
-          warpgateRules = ''
-            iifname "${guestIface "warpgate"}" ip saddr ${guestAddress "warpgate"} ip daddr 100.64.0.0/10 tcp dport 22 accept
-            iifname "${guestIface "warpgate"}" ip saddr ${guestAddress "warpgate"} ip daddr { 1.1.1.1, 8.8.8.8 } udp dport 53 accept
-            iifname "${guestIface "warpgate"}" ip saddr ${guestAddress "warpgate"} ip daddr { 1.1.1.1, 8.8.8.8 } tcp dport 53 accept
-          '';
-          natSources = lib.concatStringsSep ", " (
-            map guestAddress (egressGuests ++ [ "warpgate" ])
-          );
-        in
+        { config, ... }:
         {
           # Standalone Home Manager's auto-upgrade timer is a user unit; keep
           # it running at boot and after SSH logout on the headless server.
           users.users.smores.linger = true;
-
-          # Warpgate's guest reaches the host's SSH target through its tap
-          # gateway address (169.254.244.87).
-          networking.firewall.interfaces.${guestIface "warpgate"}.allowedTCPPorts = [ 22 ];
-
-          # The guests share one /24 on separate taps; the host is the only
-          # router. filterForward drops all other forwarding. Coding and
-          # assistant have no egress path of their own.
-          networking.firewall.extraForwardRules = lib.concatStrings [
-            egressRules
-            warpgateRules
-          ];
-
-          networking.nftables.tables.homelab_guest_nat = {
-            family = "ip";
-            content = ''
-              chain postrouting {
-                type nat hook postrouting priority srcnat; policy accept;
-                ip saddr { ${natSources} } ip daddr != 10.0.0.0/24 masquerade
-              }
-            '';
-          };
-
-          # The Warpgate guest reads the coding key from its shared state dir;
-          # publish only the public half from the host before its VM starts.
-          systemd.services.warpgate-agent-key-publish = {
-            description = "Publish the coding agent's Warpgate public key into Warpgate state";
-            before = [ "microvm@warpgate.service" ];
-            wantedBy = [ "multi-user.target" ];
-            unitConfig = {
-              ConditionPathExists = "/var/lib/state/agent/coding/.ssh/id_ed25519_warpgate.pub";
-              RequiresMountsFor = [ "/var/lib/state" ];
-            };
-            serviceConfig = {
-              Type = "oneshot";
-              RemainAfterExit = true;
-              ExecStart = "${lib.getExe' pkgs.coreutils "install"} -D -m 0644 /var/lib/state/agent/coding/.ssh/id_ed25519_warpgate.pub /var/lib/state/warpgate/agent-keys/coding.pub";
-            };
-          };
 
           homelab.cache.enable = true;
           homelab.gpu.host = {
@@ -134,31 +65,12 @@
               sopsFile = ../../secrets/smortress/backups.yaml;
               format = "yaml";
             };
-            warpgate-admin-password = guestSecret "warpgate" ../../secrets/smortress/warpgate.yaml;
-            warpgate-admin-token = guestSecret "warpgate" ../../secrets/smortress/warpgate.yaml;
-            warpgate-encryption-keys = guestSecret "warpgate" ../../secrets/smortress/warpgate.yaml;
-            root-access-password-hash = guestSecret "warpgate" ../../secrets/smortress/root-access.yaml;
-            root-access-totp-secret = guestSecret "warpgate" ../../secrets/smortress/root-access.yaml;
           };
 
           homelab.tailscaleServe.routes = [
             {
               service = "svc:cache";
               target = "http://127.0.0.1:5000";
-            }
-            {
-              service = "svc:root-access";
-              target = "http://10.0.0.50:8091";
-            }
-            {
-              service = "svc:access";
-              target = "https+insecure://10.0.0.50:18020";
-            }
-            {
-              service = "svc:access";
-              protocol = "tcp";
-              port = 2222;
-              target = "tcp://10.0.0.50:2222";
             }
           ];
           homelab.base = {

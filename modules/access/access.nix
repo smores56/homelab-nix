@@ -334,7 +334,7 @@ let
           };
           passwordHashFile = lib.mkOption {
             type = lib.types.str;
-            default = "/run/secrets/root-access-password-hash";
+            default = "/run/secrets/warpgate-password-hash";
             description = ''
               Runtime credential file with the owner scrypt password hash
               (single line scrypt$16384$8$1$...), read by the web service via
@@ -343,7 +343,7 @@ let
           };
           totpSecretFile = lib.mkOption {
             type = lib.types.str;
-            default = "/run/secrets/root-access-totp-secret";
+            default = "/run/secrets/warpgate-totp-secret";
             description = ''
               Runtime credential file with the owner base32 TOTP secret,
               read by the web service via systemd LoadCredential.
@@ -542,11 +542,85 @@ in
     group = "warpgate";
     # Gateway side of the warpgate guest's tap (gatewayFor "warpgate" in
     # modules/guests.nix), used for the smortress SSH target.
-    module =
-      { config, lib, ... }:
+    hostModule =
+      { config, lib, pkgs, ... }:
       let
-        a = config.homelab.access;
+        guestCfg = config.microvm.vms.warpgate.evaluatedConfig.config;
+        iface = (builtins.head guestCfg.microvm.interfaces).id;
+        address = lib.head (
+          lib.splitString "/" (
+            builtins.head guestCfg.systemd.network.networks."10-guest".address
+          )
+        );
       in
+      {
+        homelab.storage.stateDirs = [
+          {
+            path = "/var/lib/state/warpgate";
+            mode = "0750";
+            user = "1000";
+            group = "1000";
+          }
+        ];
+
+        homelab.tailscaleServe.routes = [
+          {
+            service = "svc:root-access";
+            target = "http://10.0.0.50:8091";
+          }
+          {
+            service = "svc:access";
+            target = "https+insecure://10.0.0.50:18020";
+          }
+          {
+            service = "svc:access";
+            protocol = "tcp";
+            port = 2222;
+            target = "tcp://10.0.0.50:2222";
+          }
+        ];
+
+        # Warpgate's guest reaches the host's SSH target through its tap
+        # gateway address (169.254.244.87).
+        networking.firewall.interfaces.${iface}.allowedTCPPorts = [ 22 ];
+
+        # Warpgate may forward only tailnet SSH and public DNS; filterForward
+        # drops all other forwarding from the guest network.
+        networking.firewall.extraForwardRules = ''
+          iifname "${iface}" ip saddr ${address} ip daddr 100.64.0.0/10 tcp dport 22 accept
+          iifname "${iface}" ip saddr ${address} ip daddr { 1.1.1.1, 8.8.8.8 } udp dport 53 accept
+          iifname "${iface}" ip saddr ${address} ip daddr { 1.1.1.1, 8.8.8.8 } tcp dport 53 accept
+        '';
+
+        networking.nftables.tables.homelab_warpgate_nat = {
+          family = "ip";
+          content = ''
+            chain postrouting {
+              type nat hook postrouting priority srcnat; policy accept;
+              ip saddr ${address} ip daddr != 10.0.0.0/24 masquerade
+            }
+          '';
+        };
+
+        # The Warpgate guest reads the coding key from its shared state dir;
+        # publish only the public half from the host before its VM starts.
+        systemd.services.warpgate-agent-key-publish = {
+          description = "Publish the coding agent's Warpgate public key into Warpgate state";
+          before = [ "microvm@warpgate.service" ];
+          wantedBy = [ "multi-user.target" ];
+          unitConfig = {
+            ConditionPathExists = "/var/lib/state/agent/coding/.ssh/id_ed25519_warpgate.pub";
+            RequiresMountsFor = [ "/var/lib/state" ];
+          };
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = "${lib.getExe' pkgs.coreutils "install"} -D -m 0644 /var/lib/state/agent/coding/.ssh/id_ed25519_warpgate.pub /var/lib/state/warpgate/agent-keys/coding.pub";
+          };
+        };
+      };
+    module =
+      { ... }:
       {
         imports = [ accessModule ];
 
@@ -558,22 +632,6 @@ in
             mountPoint = "/var/lib/state/warpgate";
           }
         ];
-
-        microvm.credentialFiles =
-          {
-            adminToken = a.warpgate.adminTokenFile;
-            password-hash = a.rootAccess.passwordHashFile;
-            totp-secret = a.rootAccess.totpSecretFile;
-          }
-          // lib.optionalAttrs (a.warpgate.adminPasswordFile != null) {
-            adminPassword = a.warpgate.adminPasswordFile;
-          }
-          // lib.optionalAttrs (a.warpgate.databaseUrlFile != null) {
-            databaseUrl = a.warpgate.databaseUrlFile;
-          }
-          // lib.optionalAttrs (a.warpgate.databaseEncryptionKeysFile != null) {
-            dbEncryptionKeys = a.warpgate.databaseEncryptionKeysFile;
-          };
 
         networking.firewall.allowedTCPPorts = [
           2222
@@ -590,6 +648,38 @@ in
           rootAccess.listenAddress = "0.0.0.0";
         };
       };
+    credentials = {
+      admin-password = {
+        credential = "adminPassword";
+        sopsFile = ../../secrets/smortress/warpgate.yaml;
+        key = "warpgate-admin-password";
+        format = "yaml";
+      };
+      admin-token = {
+        credential = "adminToken";
+        sopsFile = ../../secrets/smortress/warpgate.yaml;
+        key = "warpgate-admin-token";
+        format = "yaml";
+      };
+      encryption-keys = {
+        credential = "dbEncryptionKeys";
+        sopsFile = ../../secrets/smortress/warpgate.yaml;
+        key = "warpgate-encryption-keys";
+        format = "yaml";
+      };
+      password-hash = {
+        credential = "password-hash";
+        sopsFile = ../../secrets/smortress/root-access.yaml;
+        key = "root-access-password-hash";
+        format = "yaml";
+      };
+      totp-secret = {
+        credential = "totp-secret";
+        sopsFile = ../../secrets/smortress/root-access.yaml;
+        key = "root-access-totp-secret";
+        format = "yaml";
+      };
+    };
   };
 
   perSystem = { pkgs, lib, ... }:
@@ -705,6 +795,191 @@ in
         runtimeDirRule = true;
         gitopsRoleNames = [ "smortress-root" "smoresnet-root" "smorespro-root" ];
       };
+      guestCfg = inputs.self.nixosConfigurations.warpgate.config;
+      hostCfg = inputs.self.nixosConfigurations.smortress.config;
+      guestIface = (builtins.head guestCfg.microvm.interfaces).id;
+      guestAddress = lib.head (
+        lib.splitString "/" (
+          builtins.head guestCfg.systemd.network.networks."10-guest".address
+        )
+      );
+      credentialFiles = lib.attrByPath [ "microvm" "credentialFiles" ] { } guestCfg;
+      expectedCredentialFiles = {
+        adminPassword = "/run/secrets/warpgate-admin-password";
+        adminToken = "/run/secrets/warpgate-admin-token";
+        dbEncryptionKeys = "/run/secrets/warpgate-encryption-keys";
+        password-hash = "/run/secrets/warpgate-password-hash";
+        totp-secret = "/run/secrets/warpgate-totp-secret";
+      };
+      secretSpecs = {
+        warpgate-admin-password = {
+          key = "warpgate-admin-password";
+          sopsFile = "secrets/smortress/warpgate.yaml";
+        };
+        warpgate-admin-token = {
+          key = "warpgate-admin-token";
+          sopsFile = "secrets/smortress/warpgate.yaml";
+        };
+        warpgate-encryption-keys = {
+          key = "warpgate-encryption-keys";
+          sopsFile = "secrets/smortress/warpgate.yaml";
+        };
+        warpgate-password-hash = {
+          key = "root-access-password-hash";
+          sopsFile = "secrets/smortress/root-access.yaml";
+        };
+        warpgate-totp-secret = {
+          key = "root-access-totp-secret";
+          sopsFile = "secrets/smortress/root-access.yaml";
+        };
+      };
+      secretOk =
+        attr:
+        let
+          expectedSecret = secretSpecs.${attr};
+          secret = hostCfg.sops.secrets.${attr};
+        in
+        builtins.hasAttr attr hostCfg.sops.secrets
+        && secret.key == expectedSecret.key
+        && secret.format == "yaml"
+        && secret.owner == "microvm"
+        && secret.mode == "0400"
+        && secret.restartUnits == [ "microvm@warpgate.service" ]
+        && lib.hasSuffix expectedSecret.sopsFile (toString secret.sopsFile);
+      expectedRoutes = [
+        {
+          service = "svc:root-access";
+          target = "http://10.0.0.50:8091";
+        }
+        {
+          service = "svc:access";
+          target = "https+insecure://10.0.0.50:18020";
+        }
+        {
+          service = "svc:access";
+          protocol = "tcp";
+          port = 2222;
+          target = "tcp://10.0.0.50:2222";
+        }
+      ];
+      routeMatches =
+        expectedRoute: route:
+        lib.all (field: route.${field} == expectedRoute.${field}) (builtins.attrNames expectedRoute);
+      warpgateRules = [
+        ''iifname "${guestIface}" ip saddr ${guestAddress} ip daddr 100.64.0.0/10 tcp dport 22 accept''
+        ''iifname "${guestIface}" ip saddr ${guestAddress} ip daddr { 1.1.1.1, 8.8.8.8 } udp dport 53 accept''
+        ''iifname "${guestIface}" ip saddr ${guestAddress} ip daddr { 1.1.1.1, 8.8.8.8 } tcp dport 53 accept''
+      ];
+      keyPublish = hostCfg.systemd.services.warpgate-agent-key-publish;
+      wiringChecks = [
+        {
+          ok = guestAddress == "10.0.0.50";
+          msg = "guest address";
+        }
+        {
+          ok = lib.any (
+            d:
+            d.path == "/var/lib/state/warpgate"
+            && d.mode == "0750"
+            && d.user == "1000"
+            && d.group == "1000"
+          ) hostCfg.homelab.storage.stateDirs;
+          msg = "host storage stateDirs option";
+        }
+        {
+          ok = lib.elem "d /var/lib/state/warpgate 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules;
+          msg = "host warpgate state tmpfiles rule";
+        }
+        {
+          ok =
+            lib.length (
+              builtins.filter (
+                r: r.service == "svc:access" || r.service == "svc:root-access"
+              ) hostCfg.homelab.tailscaleServe.routes
+            ) == 3
+            && lib.all (
+              expectedRoute: lib.any (routeMatches expectedRoute) hostCfg.homelab.tailscaleServe.routes
+            ) expectedRoutes;
+          msg = "host Tailscale Serve routes";
+        }
+        {
+          ok = lib.all (rule: lib.hasInfix rule hostCfg.networking.firewall.extraForwardRules) warpgateRules;
+          msg = "host Warpgate forward rules";
+        }
+        {
+          ok = lib.hasInfix
+            ''iifname "${hostCfg.services.tailscale.interfaceName}" oifname "${guestIface}" ip daddr 10.0.0.50 tcp dport 18020 accept''
+            hostCfg.networking.firewall.extraForwardRules;
+          msg = "host Warpgate Tailscale ingress rule";
+        }
+        {
+          ok = hostCfg.networking.firewall.interfaces.${guestIface}.allowedTCPPorts == [ 22 ];
+          msg = "host Warpgate interface allowed TCP port 22";
+        }
+        {
+          ok =
+            hostCfg.networking.nftables.tables ? homelab_warpgate_nat
+            && lib.hasInfix
+              "ip saddr 10.0.0.50 ip daddr != 10.0.0.0/24 masquerade"
+              hostCfg.networking.nftables.tables.homelab_warpgate_nat.content;
+          msg = "host local Warpgate NAT table";
+        }
+        {
+          ok = keyPublish.before == [ "microvm@warpgate.service" ];
+          msg = "warpgate key-publish before";
+        }
+        {
+          ok = keyPublish.unitConfig.ConditionPathExists == "/var/lib/state/agent/coding/.ssh/id_ed25519_warpgate.pub";
+          msg = "warpgate key-publish ConditionPathExists";
+        }
+        {
+          ok =
+            lib.hasInfix "/var/lib/state/agent/coding/.ssh/id_ed25519_warpgate.pub" keyPublish.serviceConfig.ExecStart
+            && lib.hasInfix "/var/lib/state/warpgate/agent-keys/coding.pub" keyPublish.serviceConfig.ExecStart;
+          msg = "warpgate key-publish ExecStart";
+        }
+        {
+          ok = lib.all secretOk (builtins.attrNames secretSpecs);
+          msg = "host Warpgate and root-access SOPS secrets";
+        }
+        {
+          ok = lib.all (
+            cred: (credentialFiles.${cred} or null) == expectedCredentialFiles.${cred}
+          ) (builtins.attrNames expectedCredentialFiles);
+          msg = "guest credential files";
+        }
+        {
+          ok =
+            map (s: {
+              inherit (s) proto tag source mountPoint;
+            }) guestCfg.microvm.shares == [
+              {
+                proto = "virtiofs";
+                tag = "state";
+                source = "/var/lib/state/warpgate";
+                mountPoint = "/var/lib/state/warpgate";
+              }
+            ];
+          msg = "guest shares";
+        }
+        {
+          ok = lib.all (port: builtins.elem port guestCfg.networking.firewall.allowedTCPPorts) [ 2222 8091 ];
+          msg = "guest allowed TCP ports";
+        }
+        {
+          ok =
+            guestCfg.homelab.access.warpgate.listenAddress == "0.0.0.0"
+            && guestCfg.homelab.access.warpgate.sshPort == 2222
+            && guestCfg.homelab.access.warpgate.httpPort == 18020
+            && guestCfg.homelab.access.warpgate.smortressTargetHost == "169.254.244.87"
+            && guestCfg.homelab.access.warpgate.agentPublicKeyFile == "/var/lib/state/warpgate/agent-keys/coding.pub"
+            && guestCfg.homelab.access.rootAccess.listenAddress == "0.0.0.0"
+            && guestCfg.homelab.access.rootAccess.passwordHashFile == "/run/secrets/warpgate-password-hash"
+            && guestCfg.homelab.access.rootAccess.totpSecretFile == "/run/secrets/warpgate-totp-secret";
+          msg = "guest homelab.access settings";
+        }
+      ];
+      wiringFailed = map (c: c.msg) (builtins.filter (c: !c.ok) wiringChecks);
       moduleCheck = pkgs.runCommand "check-access-module" {
         nativeBuildInputs = [
           pkgs.diffutils
@@ -749,5 +1024,10 @@ in
       packages.root-access = rootAccess;
       checks.root-access = rootAccess;
       checks.access-module = moduleCheck;
+      checks.access-wiring =
+        if wiringFailed != [ ] then
+          throw "access-wiring check failed: ${lib.concatStringsSep ", " wiringFailed}"
+        else
+          pkgs.runCommand "check-access-wiring" { } "touch $out";
     };
 }

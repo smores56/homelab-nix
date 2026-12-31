@@ -41,7 +41,6 @@ let
 
       legacyStateDirs = [
         { path = "/var/lib/state/agent"; mode = "0755"; user = "root"; group = "root"; }
-        { path = "/var/lib/state/warpgate"; mode = "0750"; user = "1000"; group = "1000"; }
       ];
 
       legacyCacheDirs = [

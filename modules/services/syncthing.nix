@@ -214,7 +214,7 @@ in
             lib.hasInfix
               ''iifname "${hostCfg.services.tailscale.interfaceName}" udp dport 22000 dnat to 10.0.0.5:22000''
               hostCfg.networking.nftables.tables.homelab_syncthing_dnat.content;
-          assert !(lib.hasInfix "22000" hostCfg.networking.nftables.tables.homelab_guest_nat.content);
+          assert !(lib.hasInfix "22000" hostCfg.networking.nftables.tables.homelab_guest_network.content);
           pkgs.runCommand "check-service-syncthing" { } "touch $out";
       };
     }
