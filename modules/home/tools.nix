@@ -1,6 +1,5 @@
 { inputs, ... }:
 let
-  mkSdlc = pkgs: pkgs.callPackage ../../packages/sdlc/package.nix { };
   mkBeads = pkgs: pkgs.callPackage ../../packages/beads/package.nix { };
   mkDfdu = pkgs: inputs.dfdu.packages.${pkgs.stdenv.hostPlatform.system}.default;
 in
@@ -45,7 +44,6 @@ in
       };
 
       home.packages = [
-        (mkSdlc pkgs)
         beads
       ] ++ (with pkgs; [
         python315
@@ -94,7 +92,7 @@ in
     };
 
   perSystem = { pkgs, ... }: {
-    packages.sdlc = mkSdlc pkgs;
-    checks.sdlc = mkSdlc pkgs;
+    packages.sdlc = pkgs.callPackage ../../packages/sdlc/package.nix { };
+    checks.sdlc = pkgs.callPackage ../../packages/sdlc/package.nix { };
   };
 }

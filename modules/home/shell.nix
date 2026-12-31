@@ -43,8 +43,6 @@
         GOBIN = "${home}/.local/bin";
         SOPS_AGE_BIN = "${pkgs.age}/bin/age";
         SOPS_AGE_KEY_CMD = "${home}/.local/bin/sops-age-key";
-        SDLC_REPO = "smores56/ai-sdlc-state";
-        AI_SDLC_STATE = "${home}/Repos/github.com/smores56/ai-sdlc-state";
       };
 
       # zsh reads .zshenv even in non-interactive agent shells; bash and zsh rc
@@ -91,7 +89,7 @@
           g = "lazygit";
           l = "eza --icons --group-directories-first -lh";
           m = "mkdir -p";
-          s = "sdlc list";
+          s = "bd list";
           d = "home-manager switch";
           dc = "cd ~/Repos/github.com/smores56/homelab-nix";
           gc = "ghq get";
