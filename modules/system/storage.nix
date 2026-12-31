@@ -13,6 +13,7 @@ let
       # the named entries stay effective on restored data and every boot.
       rawGroupAcl = "u:smores:rwX,u:967:rX,u:1000:rwX,d:u:smores:rwX,d:u:967:rX,d:u:1000:rwX,m::rwx,d:m::rwx";
       rwAcl = "u:smores:rwX,u:967:rwX,u:1000:rwX,d:u:smores:rwX,d:u:967:rwX,d:u:1000:rwX,m::rwx,d:m::rwx";
+      githubAcl = "u:smores:rwX,u:967:rX,u:1000:rX,d:u:smores:rwX,d:u:967:rX,d:u:1000:rX,m::rwx,d:m::rwx";
 
       rawGroups = [
         "files"
@@ -180,6 +181,7 @@ let
           ++ map (group: dir "/var/srv/${group}" "0750" "smores" "smores") rawGroups
           ++ map (group: acl "/var/srv/${group}" rawGroupAcl) rawAclGroups
           ++ [
+            (acl "/var/srv/github" githubAcl)
             (dir "/var/srv/files/todos" "0750" "smores" "smores")
             (acl "/var/srv/files/todos" rwAcl)
             (dir "/var/srv/files/notes" "0750" "smores" "smores")
@@ -216,6 +218,10 @@ in
         c = hostSystem.config;
         failedAssertions = builtins.filter (a: !a.assertion) c.assertions;
         hasRule = needle: lib.any (r: lib.hasInfix needle r) c.systemd.tmpfiles.rules;
+        aclRule = path: entries: "A+ ${path} - - - - ${entries}";
+        expectedRawGroupAcl = "u:smores:rwX,u:967:rX,u:1000:rwX,d:u:smores:rwX,d:u:967:rX,d:u:1000:rwX,m::rwx,d:m::rwx";
+        expectedGithubAcl = "u:smores:rwX,u:967:rX,u:1000:rX,d:u:smores:rwX,d:u:967:rX,d:u:1000:rX,m::rwx,d:m::rwx";
+        githubAclRules = builtins.filter (r: lib.hasPrefix "A+ /var/srv/github" r) c.systemd.tmpfiles.rules;
         hasOption = path: options: builtins.elem path options;
         ssd = c.fileSystems."/var/lib/restic/ssd";
         hdd = c.fileSystems."/var/lib/restic/hdd";
@@ -259,15 +265,14 @@ in
         throw "storage check failed: /var/lib/state must be root-owned for nested state tmpfiles"
       else if !(hasRule "d /var/lib/cache 0755 root root") then
         throw "storage check failed: /var/lib/cache base tmpfiles rule"
-      else if !(hasRule "A+ /var/srv/photos")
-        || !(hasRule "u:smores:rwX")
-        || !(hasRule "d:u:smores:rwX")
-        || !(hasRule "m::rwx")
-        || !(hasRule "d:m::rwx")
-        || !(hasRule "u:967:rX") then
-        throw "storage check failed: ACL tmpfiles rule"
-      else if hasRule "A+ /var/srv/github" || hasRule "A+ /var/srv/wallpapers" then
-        throw "storage check failed: wallpapers and github must not have ACLs"
+      else if !(lib.elem (aclRule "/var/srv/photos" expectedRawGroupAcl) c.systemd.tmpfiles.rules) then
+        throw "storage check failed: photos ACL tmpfiles rule"
+      else if githubAclRules != [ (aclRule "/var/srv/github" expectedGithubAcl) ] then
+        throw "storage check failed: github ACL must be the exact read-only rule for uid 967 and 1000"
+      else if !(lib.elem "d /var/srv/github 0750 smores smores -" c.systemd.tmpfiles.rules) then
+        throw "storage check failed: github directory tmpfiles rule"
+      else if hasRule "A+ /var/srv/wallpapers" then
+        throw "storage check failed: wallpapers must not have ACLs"
       else if !(hasRule "L+ /srv") then
         throw "storage check failed: /srv alias"
       else if failedAssertions != [ ] then
