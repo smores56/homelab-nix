@@ -9,7 +9,7 @@ in
 {
   flake.nixosConfigurations.smoresnet = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
-    modules = (with config.flake.modules.nixos; [ base deploy edge cache gc ]) ++ [
+    modules = (with config.flake.modules.nixos; [ base deploy edge cache gc github-repo-sync ]) ++ [
       {
         networking.hostName = "smoresnet";
         # Standalone Home Manager's auto-upgrade timer is a user unit; keep
@@ -34,6 +34,7 @@ in
           cacheUpstream = "https://cache.stonecat-jazz.ts.net";
           inherit guestUpstreams;
         };
+        homelab.githubRepoSync.mirror = "git://github-mirror.stonecat-jazz.ts.net:9418";
         homelab.deploy.sopsFile = ../../secrets/smoresnet/deploy.yaml;
         homelab.edge.recovery.repository = "s3:https://385f7d47e2e8438fbda5d6f76d760434.r2.cloudflarestorage.com/homelab-restic/smortress";
       }

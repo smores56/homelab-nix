@@ -11,6 +11,7 @@
       backups
       github-capture
       github-mirror-sync
+      github-repo-sync
       host-monitoring
       gpu-host
       cache
@@ -26,6 +27,7 @@
           users.users.smores.linger = true;
 
           homelab.cache.enable = true;
+          homelab.cache.useAsSubstituter = false;
           homelab.gpu.host = {
             enable = true;
             iommu = "amd";

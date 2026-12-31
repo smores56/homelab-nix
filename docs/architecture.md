@@ -87,6 +87,24 @@ canonical skill tree and copies the canonical plugin tree into its config. The
 `agent-skills` flake check validates every skill's frontmatter and the required
 skill set.
 
+## GitHub ingress broker
+
+The `agentgateway` broker service owned by `modules/agents/gateway.nix` also
+runs an HTTPS GitHub ingress listener (`githubBroker`, port 443, `dynamicCa`)
+for the coding guest. It terminates TLS with a dedicated broker CA, injects
+the `homelab-nix` fine-grained PAT into the `api.github.com`,
+`github.com` and `uploads.github.com` host routes, and passes through
+`lfs.github.com` verify and public `codeload.github.com` requests. The coding
+feature (`modules/agents/coding.nix`) owns the guest wiring: `gh` and
+`git-lfs`, dummy `GH_TOKEN=brokered`, the credential helper and SSH-to-HTTPS
+rewrites, broker CA trust and `/etc/hosts` mappings for the gateway-owned
+GitHub hosts. The shared egress proxy's `:18012` allowlist/behavior for other
+agents is unchanged, while the retired GitHub MCP upstream listener/route
+(port 18016, `api.githubcopilot.com`) was removed from the egress config;
+assistant and collectors remain outside the broker CA trust and `:443` mesh
+rule. Owner setup, PAT/CA custody, the `homelab-nix` ruleset and the live
+smoke procedure are in [agent-github-broker.md](agent-github-broker.md).
+
 ## Hosts and guests
 
 | Machine | Role | Notes |
@@ -155,9 +173,16 @@ programs can read it.
 
 The flow is pull request CI, merge to `main`, then comin on every machine:
 
-1. **CI:** GitHub CI builds the checks for a pull request; the required
-   `check` status must pass before merge. Tests are Nix builds, so unchanged
-   inputs are skipped. Dependabot bumps flake inputs and GitHub Actions.
+1. **CI:** GitHub CI installs Nix with `https://cache.sammohr.dev` as a
+   substituter and builds the checks for a pull request; the required
+   `check` status must pass before merge. Same-repository PRs not opened by
+   Dependabot and `main` pushes join the tailnet as ephemeral `tag:ci`
+   nodes and build through `smortress`'s `nix.sshServe` remote builder
+   with `iets build --builder`, so outputs stay in the server store where
+   Harmonia serves them. Fork and
+   Dependabot runs build on the GitHub-hosted runner without tailnet or SSH
+   access. Tests are Nix builds, so unchanged inputs are skipped. Dependabot
+   bumps flake inputs and GitHub Actions.
 2. **Merge to `main`:** no `deploy` branch, builder timer or custom update
    service.
 3. **comin:** each NixOS host runs comin following `main`, builds locally
@@ -219,16 +244,25 @@ public cache endpoint while each machine uses the tailnet address directly.
 Caddy allows only the cache paths (`/nix-cache-info`, `/*.narinfo`,
 `/nar/*`).
 
-The store is treated as public. Never build outside pull requests on the
-server; keep the cache signing key backed up; and watch bandwidth. All three
-hosts run `nix.gc` weekly with `--delete-older-than 14d`, and their Home
-Manager profiles expire generations older than 14 days weekly without running
-a second store collector. The timer deletes profile generations older than
-the cutoff (including comin generations) while keeping each active
-generation, then collects unreachable store paths. Build paths not referenced
-by a retained system or Home Manager generation are not GC-rooted and
-disappear at the next weekly collection. DNS stays in OpenTofu outside this
-flake.
+The store is treated as public. Trusted same-repository CI runs build on the
+server through the untrusted `nix-ssh` remote store account; fork and
+Dependabot runs stay on the GitHub-hosted runner. Keep the cache signing key
+backed up and watch bandwidth. All three hosts run `nix.gc` weekly with
+`--delete-older-than 14d`, and their Home Manager profiles expire generations
+older than 14 days weekly without running a second store collector. The timer
+deletes profile generations older than the cutoff (including comin
+generations) while keeping each active generation, then collects unreachable
+store paths. Build paths not referenced by a retained system or Home Manager
+generation, including CI-only cache paths, are not GC-rooted and disappear
+at the next weekly collection. DNS stays in OpenTofu outside this flake.
+
+Trusted CI cache access requires repository variables
+`TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` for the Tailscale federated OIDC
+trust (tag `tag:ci`), a tailnet policy allowing `tag:ci` to reach
+`smortress:22`, and repository secret `CACHE_SSH_KEY`. The matching SSH
+public key is committed in `modules/system/cache.nix`; rotate it by changing
+the secret and matching public key in one change. `nix-ssh` remains
+untrusted: `trusted-users` stays `root` and `require-sigs` stays enabled.
 
 ## Status
 

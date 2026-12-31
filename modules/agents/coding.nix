@@ -3,6 +3,15 @@ let
   inherit (inputs.nixpkgs) lib;
 
   commonModule = config.flake.modules.nixos.agent-common;
+  githubRepoSyncModule = config.flake.modules.nixos.github-repo-sync;
+
+  brokerCaFile = ./files/gateway/github-broker-ca.pem;
+
+  mkCaBundle =
+    pkgs:
+    pkgs.runCommand "agent-coding-ca-bundle.crt" { } ''
+      cat ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt ${brokerCaFile} > "$out"
+    '';
 
   configText = gatewayMcpUrl:
     lib.replaceStrings
@@ -39,9 +48,6 @@ let
         root = ~/Repos
     [init]
         defaultBranch = main
-    [user]
-        name = Sam Mohr
-        email = sam@sammohr.dev
   '';
 
   guestGitIgnoreText = ''
@@ -109,13 +115,31 @@ let
       chmod -R u+rwX,go-w "$state/.config" "$state/.ssh" "$state/workspace" "$state/Repos" "$state/.local"
     '';
 
+  gitSetupText = ''
+    ensure_instead_of() {
+      local value="$1"
+      if ! git config --global --get-all 'url.https://github.com/.insteadOf' 2>/dev/null | grep -Fqx -- "$value"; then
+        git config --global --add 'url.https://github.com/.insteadOf' "$value"
+      fi
+    }
+    gh auth setup-git --hostname github.com
+    git config --global http.https://github.com/.proactiveAuth basic
+    git config --global lfs.https://github.com/.access basic
+    git config --global user.name 'OpenCode Agent'
+    git config --global user.email 'sam@sammohr.dev'
+    ensure_instead_of 'git@github.com:'
+    ensure_instead_of 'ssh://git@github.com/'
+  '';
+
   startText =
     cfg: package:
     ''
       set -euo pipefail
+      export GH_TOKEN=brokered
       credentials="''${CREDENTIALS_DIRECTORY:?CREDENTIALS_DIRECTORY is not set}"
       password="$(cat "$credentials/${cfg.passwordCredential}")"
       export OPENCODE_SERVER_PASSWORD="$password"
+      ${gitSetupText}
       exec ${lib.getExe package} serve --hostname ${lib.escapeShellArg cfg.listenAddress} --port ${toString cfg.port}
     '';
 
@@ -132,7 +156,12 @@ let
 
       start = pkgs.writeShellApplication {
         name = "opencode-start";
-        runtimeInputs = [ pkgs.coreutils ];
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.gh
+          pkgs.git
+          pkgs.gnugrep
+        ];
         text = startText cfg cfg.package;
       };
 
@@ -143,10 +172,13 @@ let
         http_proxy = cfg.egressProxy;
       };
       noProxy = lib.concatStringsSep "," cfg.noProxy;
+      caBundle = mkCaBundle pkgs;
       runtimePackages = [
         cfg.package
         pkgs.agent-browser
         pkgs.git
+        pkgs.git-lfs
+        pkgs.gh
         pkgs.ghq
         pkgs.worktrunk
         pkgs.openssh
@@ -164,6 +196,8 @@ let
       ];
     in
     {
+      imports = [ githubRepoSyncModule ];
+
       options.homelab.agents.coding = {
         enable = lib.mkOption {
           type = lib.types.bool;
@@ -250,8 +284,21 @@ let
             "agent-browser"
             "10.0.0.23"
             "inference"
+            "github.com"
           ];
-          description = "Proxy bypass list for local gateway, browser and model hosts.";
+          description = "Proxy bypass list for local gateway, browser, model and brokered GitHub hosts.";
+        };
+
+        githubBrokerHosts = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [
+            "api.github.com"
+            "github.com"
+            "uploads.github.com"
+            "lfs.github.com"
+            "codeload.github.com"
+          ];
+          description = "Gateway-owned GitHub hostnames mapped to agent-gateway in /etc/hosts.";
         };
 
         browserCdpUrl = lib.mkOption {
@@ -288,6 +335,20 @@ let
       config = lib.mkIf cfg.enable {
         networking.firewall.allowedTCPPorts = [ cfg.port ];
 
+        networking.extraHosts = lib.concatMapStrings (host: "10.0.0.22 ${host}\n") cfg.githubBrokerHosts;
+        security.pki.certificateFiles = [ brokerCaFile ];
+
+        programs.git.enable = true;
+        programs.git.lfs.enable = true;
+
+        homelab.githubRepoSync = {
+          enable = true;
+          user = cfg.user;
+          group = cfg.group;
+          home = cfg.stateDir;
+          mirror = "/srv/github";
+        };
+
         users.users.${cfg.user} = lib.mkIf cfg.createUser {
           isSystemUser = true;
           uid = cfg.uid;
@@ -322,7 +383,11 @@ let
               TERM = "xterm-256color";
               TZ = "America/New_York";
               AGENT_BROWSER_CDP = cfg.browserCdpUrl;
-              SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+              GH_TOKEN = "brokered";
+              GIT_TERMINAL_PROMPT = "0";
+              SSL_CERT_FILE = "${caBundle}";
+              GIT_SSL_CAINFO = "${caBundle}";
+              CURL_CA_BUNDLE = "${caBundle}";
             }
             // proxyEnv
             // {
@@ -425,6 +490,7 @@ in
           ports = [
             18011
             18012
+            443
           ];
         }
         {
@@ -467,6 +533,13 @@ in
             source = "/var/home/smores/Documents";
             mountPoint = "/var/home/smores/Documents";
           }
+          {
+            proto = "virtiofs";
+            tag = "github-mirror";
+            source = "/var/srv/github/github/repositories";
+            mountPoint = "/srv/github";
+            readOnly = true;
+          }
         ];
         homelab.agents.coding.warpgateHost = "warpgate";
       };
@@ -496,6 +569,7 @@ in
       meshRule = from: to: ports:
         ''iifname "${ifaceFor from}" ip saddr ${addressFor from} ip daddr ${addressFor to} tcp dport { ${lib.concatMapStringsSep ", " toString ports} } accept'';
       hostSecret = hostCfg.sops.secrets."agent-coding-password";
+      caBundle = mkCaBundle pkgs;
       backupExcludes = [
         "/state/agent/coding/.local/share/mise"
         "/state/agent/coding/.cache"
@@ -534,8 +608,6 @@ in
           (parsed.shell == "{env:HOME}/.config/shell/opencode/bash")
           (lib.hasInfix "root = ~/Repos" guestGitConfigText)
           (lib.hasInfix "excludesfile = ~/.config/git/ignore" guestGitConfigText)
-          (lib.hasInfix "name = Sam Mohr" guestGitConfigText)
-          (lib.hasInfix "email = sam@sammohr.dev" guestGitConfigText)
           (lib.hasInfix "defaultBranch = main" guestGitConfigText)
           (lib.hasInfix ".worktrees/" guestGitIgnoreText)
           (lib.hasInfix "worktree-path = \".worktrees/{{ branch | sanitize }}\"" guestWorktrunkConfigText)
@@ -554,15 +626,53 @@ in
           (lib.hasInfix "plugins/one-coordinator" prepare)
           (lib.hasInfix "serve --hostname 0.0.0.0 --port 49374" start)
           (lib.hasInfix "OPENCODE_SERVER_PASSWORD" start)
+          (lib.hasInfix "export GH_TOKEN=brokered" start)
+          (lib.hasInfix "gh auth setup-git --hostname github.com" start)
+          (lib.hasInfix "http.https://github.com/.proactiveAuth basic" start)
+          (lib.hasInfix "lfs.https://github.com/.access basic" start)
+          (lib.hasInfix "git config --global user.name 'OpenCode Agent'" start)
+          (lib.hasInfix "git config --global user.email 'sam@sammohr.dev'" start)
+          (lib.hasInfix "url.https://github.com/.insteadOf" start)
+          (lib.hasInfix "git@github.com:" start)
+          (lib.hasInfix "ssh://git@github.com/" start)
           (coding.systemd.services.opencode-coding.serviceConfig.ImportCredential == [
             "OPENCODE_SERVER_PASSWORD"
           ])
+          (coding.systemd.services ? github-repo-sync)
+          (coding.systemd.services.github-repo-sync.serviceConfig.User == "coding")
+          (coding.systemd.services.github-repo-sync.environment.HOME == "/var/lib/state/agent/coding")
+          (coding.systemd.services.github-repo-sync.environment.GITHUB_REPO_SYNC_MIRROR == "/srv/github")
+          (coding.systemd.timers ? github-repo-sync)
           (coding.systemd.services.opencode-coding.environment.AGENT_BROWSER_CDP == "http://10.0.0.23:9222")
+          (coding.systemd.services.opencode-coding.environment.GH_TOKEN == "brokered")
+          (coding.systemd.services.opencode-coding.environment.GIT_TERMINAL_PROMPT == "0")
+          (coding.systemd.services.opencode-coding.environment.SSL_CERT_FILE == "${caBundle}")
+          (coding.systemd.services.opencode-coding.environment.GIT_SSL_CAINFO == "${caBundle}")
+          (coding.systemd.services.opencode-coding.environment.CURL_CA_BUNDLE == "${caBundle}")
           (coding.systemd.services.opencode-coding.environment.HTTPS_PROXY == "http://agent-gateway:18012")
           (lib.hasInfix "agent-browser" coding.systemd.services.opencode-coding.environment.NO_PROXY)
           (lib.hasInfix "10.0.0.23" coding.systemd.services.opencode-coding.environment.NO_PROXY)
+          (lib.hasInfix "github.com" coding.systemd.services.opencode-coding.environment.NO_PROXY)
+          (lib.elem "github.com" cfg.noProxy)
+          (!lib.elem "api.github.com" cfg.noProxy)
+          (!lib.elem "lfs.github.com" cfg.noProxy)
+          (cfg.githubBrokerHosts == [
+            "api.github.com"
+            "github.com"
+            "uploads.github.com"
+            "lfs.github.com"
+            "codeload.github.com"
+          ])
+          (coding.programs.git.enable == true)
+          (coding.programs.git.lfs.enable == true)
+          (lib.hasInfix "[filter \"lfs\"]" coding.environment.etc.gitconfig.text)
+          (lib.hasInfix "git-lfs clean -- %f" coding.environment.etc.gitconfig.text)
+          (lib.hasInfix "git-lfs filter-process" coding.environment.etc.gitconfig.text)
           (lib.any (p: lib.hasPrefix "bash" (p.pname or "")) coding.systemd.services.opencode-coding.path)
           (lib.any (p: (p.pname or "") == "agent-browser") coding.systemd.services.opencode-coding.path)
+          (lib.any (p: (p.pname or "") == "git-lfs") coding.systemd.services.opencode-coding.path)
+          (lib.any (p: (p.pname or "") == "gh") coding.systemd.services.opencode-coding.path)
+          (lib.any (p: lib.hasSuffix "github-broker-ca.pem" (toString p)) coding.security.pki.certificateFiles)
           (lib.elem 49374 coding.networking.firewall.allowedTCPPorts)
           (lib.elem "/var/lib/state/agent/coding" coding.systemd.services.opencode-coding.unitConfig.RequiresMountsFor)
           (lib.hasInfix "HostName access.test" (sshConfigText cfg))
@@ -571,22 +681,68 @@ in
           (lib.hasInfix "IdentityFile ~/.ssh/id_ed25519_warpgate" (sshConfigText cfg))
           (lib.hasInfix "http://gateway.test:18011/coding/mcp" agents)
           (!lib.hasInfix "http://agent-gateway:18011/coding/mcp" agents)
+          (!lib.hasInfix "@GATEWAY_MCP_URL@" agents)
+          (lib.hasInfix "smores56/homelab-nix" agents)
+          (lib.hasInfix "brokered" agents)
+          (lib.hasInfix "gh auth login" agents)
+          (lib.hasInfix "gh pr create" agents)
+          (lib.hasInfix "required check `check`" agents)
+          (lib.hasInfix "gh pr merge --squash" agents)
+          (lib.hasInfix "overrides the generic personal-repo" agents)
+          (lib.hasInfix "other repositories are not available" agents)
+          (lib.hasInfix "`search` tool" agents)
+          (!lib.hasInfix "not installed and there is no GitHub PAT" agents)
+          (lib.all (tool: !lib.hasInfix tool agents) [
+            "get_me"
+            "get_file_contents"
+            "push_files"
+            "create_or_update_file"
+            "create_pull_request"
+            "update_pull_request"
+            "merge_pull_request"
+            "issue_read"
+            "issue_write"
+            "list_issue_types"
+          ])
+          (!lib.hasInfix "AGENT_CODING_GITHUB_TOKEN" agents)
+          (!lib.hasInfix "agent-coding-github-token" agents)
           (credentialFiles.OPENCODE_SERVER_PASSWORD == "/run/secrets/agent-coding-password")
+          (builtins.attrNames credentialFiles == [ "OPENCODE_SERVER_PASSWORD" ])
+          (!(builtins.hasAttr "AGENT_CODING_GITHUB_TOKEN" credentialFiles))
+          (!(builtins.hasAttr "AGENT_GITHUB_BROKER_CA_KEY" credentialFiles))
+          (!lib.hasInfix "BEGIN PRIVATE KEY" (builtins.toJSON credentialFiles))
+          (!lib.hasInfix "AGENT_CODING_GITHUB_TOKEN" (builtins.toJSON coding.systemd.services.opencode-coding.environment))
+          (!lib.hasInfix "AGENT_GITHUB_BROKER_CA_KEY" (builtins.toJSON coding.systemd.services.opencode-coding.environment))
+          (!lib.hasInfix "agent-github-broker-ca-key" (builtins.toJSON coding.systemd.services.opencode-coding.environment))
+          (!lib.hasInfix "AGENT_CODING_GITHUB_TOKEN" start)
+          (!lib.hasInfix "AGENT_GITHUB_BROKER_CA_KEY" start)
+          (!lib.hasInfix "BEGIN PRIVATE KEY" start)
           (lib.all (host: lib.hasInfix host guestCfg.networking.extraHosts) [
             "10.0.0.22 agent-gateway"
             "10.0.0.23 agent-browser"
             "10.0.0.24 inference"
             "10.0.0.50 warpgate"
+            "10.0.0.22 api.github.com"
+            "10.0.0.22 github.com"
+            "10.0.0.22 uploads.github.com"
+            "10.0.0.22 lfs.github.com"
+            "10.0.0.22 codeload.github.com"
           ])
           (lib.elem "d /var/lib/state/agent/coding 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules)
           (hostCfg.services.restic.backups.agent-coding-r2.paths == [ "/state/agent/coding" ])
           (lib.all (exclude: lib.elem exclude hostCfg.services.restic.backups.agent-coding-r2.exclude) backupExcludes)
           (lib.all (rule: lib.hasInfix rule hostCfg.networking.firewall.extraForwardRules) [
-            (meshRule "agent-coding" "agent-gateway" [ 18011 18012 ])
+            (meshRule "agent-coding" "agent-gateway" [ 18011 18012 443 ])
             (meshRule "agent-coding" "agent-browser" [ 9222 ])
             (meshRule "agent-coding" "inference" [ 8080 ])
             (meshRule "agent-coding" "warpgate" [ 2222 ])
           ])
+          (lib.any (
+            m: m.from == "agent-coding" && m.to == "agent-gateway" && m.ports == [ 18011 18012 443 ]
+          ) hostCfg.homelab.guestNetwork.mesh)
+          (lib.all (
+            m: !(m.from != "agent-coding" && m.to == "agent-gateway" && lib.elem 443 m.ports)
+          ) hostCfg.homelab.guestNetwork.mesh)
           (lib.any (r: r.service == "svc:agent" && r.target == "http://10.0.0.20:49374") hostCfg.homelab.tailscaleServe.routes)
           (hostSecret.key == "agent-coding-password")
           (hostSecret.format == "yaml")
@@ -597,8 +753,102 @@ in
         ];
     in
     {
-      checks.agents-coding = pkgs.writeText "check-agents-coding" (
-        if ok then "ok\n" else throw "agents-coding check failed"
+      checks.agents-coding = pkgs.runCommand "check-agents-coding" {
+        nativeBuildInputs = [
+          pkgs.bash
+          pkgs.coreutils
+          pkgs.gnugrep
+        ];
+      } (
+        if ok then
+          ''
+            set -euo pipefail
+            cat ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt ${brokerCaFile} > expected-bundle.crt
+            test "$(sha256sum < expected-bundle.crt)" = "$(sha256sum < ${caBundle})"
+            mkdir -p fakebin home
+            cat > fakebin/gh <<'FAKE_GH'
+            #!${pkgs.bash}/bin/bash
+            set -euo pipefail
+            if [ "$#" -ne 4 ] || [ "$1" != auth ] || [ "$2" != setup-git ] || [ "$3" != --hostname ] || [ "$4" != github.com ]; then
+              echo "unexpected gh invocation: $*" >&2
+              exit 1
+            fi
+            if [ "''${GH_TOKEN:-}" != brokered ]; then
+              echo "gh setup-git ran without dummy GH_TOKEN" >&2
+              exit 1
+            fi
+            state="$HOME/fake-git-state"
+            printf 'gh\n' >> "$HOME/gh-calls"
+            if ! grep -Fqx 'credential.https://github.com.helper|!fake-gh auth git-credential' "$state" 2>/dev/null; then
+              printf 'credential.https://github.com.helper|!fake-gh auth git-credential\n' >> "$state"
+            fi
+            FAKE_GH
+            cat > fakebin/git <<'FAKE_GIT'
+            #!${pkgs.bash}/bin/bash
+            set -euo pipefail
+            state="$HOME/fake-git-state"
+            if [ "$#" -lt 3 ] || [ "$1" != config ] || [ "$2" != --global ]; then
+              echo "unexpected git invocation: $*" >&2
+              exit 1
+            fi
+            shift 2
+            cmd="$1"
+            shift
+            case "$cmd" in
+              --get-all)
+                key="$1"
+                [ -f "$state" ] || exit 1
+                found=1
+                while IFS='|' read -r k v; do
+                  if [ "$k" = "$key" ]; then
+                    printf '%s\n' "$v"
+                    found=0
+                  fi
+                done < "$state"
+                exit "$found"
+                ;;
+              --add)
+                printf '%s|%s\n' "$1" "$2" >> "$state"
+                ;;
+              *)
+                key="$cmd"
+                value="$1"
+                if [ -f "$state" ] && grep -Fqx "$key|$value" "$state"; then
+                  exit 0
+                fi
+                if [ -f "$state" ]; then
+                  grep -vF "$key|" "$state" > "$state.tmp" || true
+                  mv "$state.tmp" "$state"
+                fi
+                printf '%s|%s\n' "$key" "$value" >> "$state"
+                ;;
+            esac
+            FAKE_GIT
+            chmod +x fakebin/gh fakebin/git
+            export HOME="$PWD/home"
+            export GH_TOKEN=brokered
+            export PATH="$PWD/fakebin:$PATH"
+            ${gitSetupText}
+            cp "$HOME/fake-git-state" state-first
+            cp "$HOME/gh-calls" gh-first
+            ${gitSetupText}
+            cmp state-first "$HOME/fake-git-state"
+            test "$(wc -l < "$HOME/gh-calls")" -eq 2
+            grep -Fqx 'http.https://github.com/.proactiveAuth|basic' "$HOME/fake-git-state"
+            grep -Fqx 'lfs.https://github.com/.access|basic' "$HOME/fake-git-state"
+            test "$(grep -c '^lfs.https://github.com/.access|' "$HOME/fake-git-state")" -eq 1
+            grep -Fqx 'user.name|OpenCode Agent' "$HOME/fake-git-state"
+            grep -Fqx 'user.email|sam@sammohr.dev' "$HOME/fake-git-state"
+            test "$(grep -c '^user.name|' "$HOME/fake-git-state")" -eq 1
+            test "$(grep -c '^user.email|' "$HOME/fake-git-state")" -eq 1
+            grep -Fqx 'url.https://github.com/.insteadOf|git@github.com:' "$HOME/fake-git-state"
+            grep -Fqx 'url.https://github.com/.insteadOf|ssh://git@github.com/' "$HOME/fake-git-state"
+            grep -Fqx 'credential.https://github.com.helper|!fake-gh auth git-credential' "$HOME/fake-git-state"
+            test "$(grep -c '^url.https://github.com/.insteadOf|' "$HOME/fake-git-state")" -eq 2
+            touch $out
+          ''
+        else
+          throw "agents-coding check failed"
       );
       checks.agents-coding-shell = shellWrapperTest;
     };

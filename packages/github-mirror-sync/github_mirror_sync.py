@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -38,6 +39,7 @@ DEFAULT_RUN_TIMEOUT = 600.0
 DEFAULT_MAX_REPOS = 16
 DEFAULT_MAX_TRIGGERS = 256
 TRIGGER_SCAN_BATCH = 64
+DEFAULT_ACL_REPAIR_TIMEOUT = 600.0
 MAX_TRIGGER_BYTES = 65536
 
 _REPO_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
@@ -442,6 +444,47 @@ def _unlink_quietly(spool_fd: int, name: str, log: Callable[[str], None]) -> boo
         return False
 
 
+def repair_acl(
+    command: str | None,
+    target: str | None,
+    marker: str | None,
+    *,
+    extra_user: str | None = None,
+    timeout: float = DEFAULT_ACL_REPAIR_TIMEOUT,
+) -> None:
+    if not command:
+        return
+    if not target or not marker:
+        raise MirrorError("ACL repair command is set but its target or marker is missing")
+    argv = [command, target, marker]
+    if extra_user:
+        argv.append(extra_user)
+    try:
+        process = subprocess.Popen(
+            argv,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError as error:
+        raise MirrorError(f"ACL repair could not run: {error}") from error
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+        raise MirrorError(f"ACL repair timed out after {timeout:g}s") from error
+    if process.returncode != 0:
+        output = (stderr or stdout).strip().splitlines()
+        detail = " | ".join(output[-3:]) if output else f"exit {process.returncode}"
+        raise MirrorError(f"ACL repair failed ({process.returncode}): {detail[:500]}")
+
+
 def process_spool(
     spool: Path,
     mirror_root: Path,
@@ -457,6 +500,10 @@ def process_spool(
     run_timeout: float = DEFAULT_RUN_TIMEOUT,
     max_repos: int = DEFAULT_MAX_REPOS,
     max_triggers: int = DEFAULT_MAX_TRIGGERS,
+    acl_repair: str | None = None,
+    acl_target: str | None = None,
+    acl_marker: str | None = None,
+    acl_extra_user: str | None = None,
     log: Callable[[str], None] = _default_log,
 ) -> int:
     if attempts < 1:
@@ -473,6 +520,9 @@ def process_spool(
     processed_repos = 0
     processed_triggers = 0
     deferred = False
+    mirror_updated = False
+    pending_path = Path(f"{acl_marker}.pending") if acl_repair and acl_marker else None
+    repair_needed = pending_path is not None and pending_path.exists()
     handled: set[str] = set()
     duplicate_keys: set[tuple[str, str, str]] = set()
     spool_fd = open_spool(spool)
@@ -561,6 +611,7 @@ def process_spool(
                     stop = True
                     break
                 if success:
+                    mirror_updated = True
                     log(f"updated {repo} from {len(entries)} trigger(s)")
                     latest_by_ref: dict[str, dict[str, object]] = {}
                     for _, record in entries:
@@ -579,6 +630,25 @@ def process_spool(
                 processed_repos += 1
             if stop:
                 break
+        if acl_repair and (mirror_updated or repair_needed):
+            try:
+                with mirror_lock(log_path, lock_timeout):
+                    repair_acl(
+                        acl_repair,
+                        acl_target,
+                        acl_marker,
+                        extra_user=acl_extra_user,
+                    )
+                    if pending_path is not None:
+                        pending_path.unlink(missing_ok=True)
+            except Exception as error:
+                failures += 1
+                if pending_path is not None:
+                    try:
+                        pending_path.touch()
+                    except OSError as pending_error:
+                        log(f"failed to record pending ACL repair: {pending_error}")
+                log(f"failed to repair GitHub ACLs after mirror sync: {error}")
     finally:
         os.close(spool_fd)
     return failures + (1 if deferred else 0)
@@ -590,6 +660,13 @@ def main() -> int:
     owner = os.environ.get("GITHUB_MIRROR_OWNER", OWNER)
     base_url = os.environ.get("GITHUB_MIRROR_BASE_URL", DEFAULT_BASE_URL)
     lock_path = Path(os.environ.get("GITHUB_MIRROR_LOCK", DEFAULT_LOCK))
+    acl_repair = os.environ.get("GITHUB_MIRROR_ACL_REPAIR") or None
+    acl_target = os.environ.get("GITHUB_MIRROR_ACL_TARGET") or None
+    acl_marker = os.environ.get("GITHUB_MIRROR_ACL_MARKER") or None
+    acl_extra_user = os.environ.get("GITHUB_MIRROR_ACL_EXTRA_USER") or None
+    if acl_extra_user is not None and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", acl_extra_user):
+        print("github-mirror-sync: invalid ACL extra user setting", file=sys.stderr)
+        return 2
     try:
         attempts = int(os.environ.get("GITHUB_MIRROR_ATTEMPTS", str(DEFAULT_ATTEMPTS)), 10)
         retry_delay = float(os.environ.get("GITHUB_MIRROR_RETRY_DELAY", str(DEFAULT_RETRY_DELAY)))
@@ -617,6 +694,10 @@ def main() -> int:
             run_timeout=run_timeout,
             max_repos=max_repos,
             max_triggers=max_triggers,
+            acl_repair=acl_repair,
+            acl_target=acl_target,
+            acl_marker=acl_marker,
+            acl_extra_user=acl_extra_user,
         )
     except MirrorError as error:
         _default_log(str(error))

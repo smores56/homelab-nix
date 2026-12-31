@@ -5,6 +5,7 @@
 { inputs, config, lib, ... }:
 let
   mkPackage = pkgs: pkgs.callPackage ../../packages/github-capture/package.nix { };
+  aclRepairPackage = pkgs: pkgs.callPackage ../../packages/github-mirror-acl/package.nix { };
 in
 {
   flake.modules.nixos.github-capture =
@@ -14,6 +15,8 @@ in
       # Shared with github-mirror-sync so incremental mirrors and the weekly
       # capture never mutate the same bare mirror concurrently.
       mirrorLock = "${cfg.root}/.mirror-write.lock";
+      aclRepair = aclRepairPackage pkgs;
+      aclMarker = "${cfg.root}/.github-acl-repair.marker";
     in
     {
       imports = [ inputs.sops-nix.nixosModules.sops ];
@@ -84,6 +87,10 @@ in
             GITHUB_CAPTURE_ROOT = cfg.root;
             GITHUB_CAPTURE_RAW_ROOT = cfg.rawRoot;
             GITHUB_OWNER = cfg.owner;
+            GITHUB_CAPTURE_ACL_REPAIR = "${aclRepair}/bin/github-mirror-acl-repair";
+            GITHUB_CAPTURE_ACL_TARGET = cfg.root;
+            GITHUB_CAPTURE_ACL_MARKER = aclMarker;
+            GITHUB_CAPTURE_ACL_EXTRA_USER = "github-mirror";
             HOME = "/tmp";
           };
           serviceConfig = {
@@ -107,6 +114,12 @@ in
             RestrictRealtime = true;
             RestrictSUIDSGID = true;
             SystemCallArchitectures = "native";
+            InaccessiblePaths = [
+              "-/var/home/smores"
+              "-/run/secrets"
+              "-/run/keys"
+              "-/run/credentials/github-mirror-sync.service"
+            ];
             ReadWritePaths = [ cfg.root ];
           };
         };
@@ -172,9 +185,17 @@ in
         (require svc.serviceConfig.PrivateTmp "github-capture PrivateTmp is missing")
         (require (svc.serviceConfig.UMask == "0077") "github-capture UMask is wrong")
         (require (svc.serviceConfig.ReadWritePaths == [ "/var/srv/github" ]) "github-capture write path is wrong")
+        (require (lib.elem "-/var/home/smores" svc.serviceConfig.InaccessiblePaths) "github-capture home isolation is missing")
         (require (svc.unitConfig.RequiresMountsFor == [ "/var/srv" ]) "github-capture mount ordering is wrong")
         (require (svc.environment.GITHUB_CAPTURE_ROOT == "/var/srv/github") "github-capture root environment is wrong")
         (require (svc.environment.GITHUB_OWNER == "smores56") "github-capture owner environment is wrong")
+        (require (svc.environment.GITHUB_CAPTURE_ACL_REPAIR == "${aclRepairPackage pkgs}/bin/github-mirror-acl-repair")
+          "github-capture ACL repair helper is wrong")
+        (require (svc.environment.GITHUB_CAPTURE_ACL_TARGET == "/var/srv/github") "github-capture ACL target is wrong")
+        (require (svc.environment.GITHUB_CAPTURE_ACL_MARKER == "/var/srv/github/.github-acl-repair.marker")
+          "github-capture ACL marker is wrong")
+        (require (svc.environment.GITHUB_CAPTURE_ACL_EXTRA_USER == "github-mirror")
+          "github-capture ACL extra reader is wrong")
         (require (timer.wantedBy == [ "timers.target" ]) "github-capture timer is not installed")
         (require timer.timerConfig.Persistent "github-capture timer must be persistent")
         (require (timer.timerConfig.OnCalendar == "Sat *-*-* 21:00:00") "github-capture timer schedule is wrong")
