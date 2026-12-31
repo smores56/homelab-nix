@@ -113,6 +113,8 @@ let
           Group = serviceUser;
           WorkingDirectory = stateDir;
           ExecStart = lib.escapeShellArgs ([ "${doltFor pkgs}/bin/dolt" ] ++ doltArgs);
+          StandardOutput = "journal+console";
+          StandardError = "journal+console";
           Restart = "on-failure";
           RestartSec = "5s";
           UMask = "0027";
@@ -145,6 +147,8 @@ let
           Group = serviceUser;
           WorkingDirectory = workspaceDir;
           ExecStart = bootstrapScript pkgs;
+          StandardOutput = "journal+console";
+          StandardError = "journal+console";
           UMask = "0027";
           NoNewPrivileges = true;
           PrivateTmp = true;
@@ -177,6 +181,8 @@ let
           WorkingDirectory = workspaceDir;
           ImportCredential = [ "BEADS_AUTH_TOKEN" ];
           ExecStart = serveScript pkgs;
+          StandardOutput = "journal+console";
+          StandardError = "journal+console";
           Restart = "on-failure";
           RestartSec = "5s";
           UMask = "0027";
