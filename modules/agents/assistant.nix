@@ -867,13 +867,16 @@ in
           (lib.all (p: (p.pname or "") != "github-repo-sync") guestCfg.environment.systemPackages)
           (!(lib.elem "/srv/github" guestCfg.systemd.services.opencode-assistant.serviceConfig.ReadWritePaths))
           (guestCfg.systemd.services.opencode-assistant.serviceConfig.ProtectSystem == "strict")
-          (guestCfg.systemd.services.opencode-assistant.serviceConfig.ImportCredential == [ "OPENCODE_SERVER_PASSWORD" ])
+          (guestCfg.systemd.services.opencode-assistant.serviceConfig.ImportCredential == [
+            "OPENCODE_SERVER_PASSWORD"
+            "BEADS_AUTH_TOKEN"
+          ])
           (guestCfg.systemd.services.assistant-automation.serviceConfig.ImportCredential == [ "OPENCODE_SERVER_PASSWORD" ])
           (!(guestCfg.systemd.services.opencode-assistant.serviceConfig ? LoadCredential))
           (!(guestCfg.systemd.services.opencode-assistant.serviceConfig ? EnvironmentFile))
           (!(guestCfg.systemd.services.assistant-automation.serviceConfig ? LoadCredential))
           (!(guestCfg.systemd.services.assistant-automation.serviceConfig ? EnvironmentFile))
-          (lib.attrNames credentialFiles == [ "OPENCODE_SERVER_PASSWORD" ])
+          (lib.attrNames credentialFiles == [ "BEADS_AUTH_TOKEN" "OPENCODE_SERVER_PASSWORD" ])
           (lib.all (
             service:
             lib.all (
