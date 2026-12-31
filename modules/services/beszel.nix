@@ -90,12 +90,44 @@ let
         "d /var/lib/cache/beszel-socket 0750 root root -"
       ];
     };
+
+  hostModule = {
+    homelab.storage.stateDirs = [
+      {
+        path = "/var/lib/state/beszel";
+        mode = "0750";
+        user = "root";
+        group = "root";
+      }
+    ];
+    homelab.backups.jobs.beszel = {
+      sources = [ "/state/beszel" ];
+    };
+    homelab.tailscaleServe.routes = [
+      {
+        service = "svc:dashboard";
+        target = "http://${address}:${toString port}";
+      }
+    ];
+    sops.secrets = {
+      beszel-agent-key = {
+        sopsFile = ../../secrets/smortress/beszel.yaml;
+        format = "yaml";
+        restartUnits = [ "beszel-agent.service" ];
+      };
+      beszel-agent-token = {
+        sopsFile = ../../secrets/smortress/beszel.yaml;
+        format = "yaml";
+        restartUnits = [ "beszel-agent.service" ];
+      };
+    };
+  };
 in
 {
   config = lib.mkMerge [
     {
       guests.beszel = {
-        inherit address port;
+        inherit address port hostModule;
         # The hub runs as root and the share is root-owned; no guest-named
         # uid 1000 account is needed.
         user = null;
@@ -105,6 +137,7 @@ in
     }
     {
       flake.modules.nixos.beszel-agent = agentHostModule;
+      flake.modules.nixos.host-monitoring = agentHostModule;
 
       perSystem = { pkgs, ... }: {
         checks.service-beszel =
@@ -132,6 +165,7 @@ in
             };
             hubCfg = hub.config;
             agentCfg = agent.config;
+            hostCfg = inputs.self.nixosConfigurations.smortress.config;
           in
           assert hubCfg.services.beszel.hub.enable;
           assert hubCfg.services.beszel.hub.host == "0.0.0.0";
@@ -147,6 +181,21 @@ in
           assert agentCfg.services.beszel.agent.environment.TOKEN_FILE == "/run/secrets/beszel-agent-token";
           assert agentCfg.services.beszel.agent.smartmon.enable;
           assert agentCfg.systemd.services.beszel-agent.serviceConfig.User == "root";
+          assert builtins.elem "d /var/lib/state/beszel 0750 root root -" hostCfg.systemd.tmpfiles.rules;
+          assert hostCfg.services.restic.backups.beszel-r2.paths == [ "/state/beszel" ];
+          assert lib.any (
+            r: r.service == "svc:dashboard" && r.target == "http://10.0.0.6:8090"
+          ) hostCfg.homelab.tailscaleServe.routes;
+          assert hostCfg.sops.secrets ? "beszel-agent-key";
+          assert hostCfg.sops.secrets ? "beszel-agent-token";
+          assert lib.all (
+            name:
+            lib.hasSuffix "secrets/smortress/beszel.yaml" (
+              toString hostCfg.sops.secrets.${name}.sopsFile
+            )
+            && hostCfg.sops.secrets.${name}.format == "yaml"
+            && hostCfg.sops.secrets.${name}.restartUnits == [ "beszel-agent.service" ]
+          ) [ "beszel-agent-key" "beszel-agent-token" ];
           pkgs.runCommand "check-service-beszel" { } "touch $out";
       };
     }

@@ -4,8 +4,8 @@
 # and GUI/options contract are declarative; devices and peer-added folders stay
 # editable through the local GUI.
 { ... }:
-{
-  flake.modules.nixos.syncthing-laptop =
+let
+  laptopModule =
     { config, lib, pkgs, ... }:
     {
       services.syncthing = {
@@ -62,4 +62,8 @@
         "d /var/home/smores/Sync 0700 smores smores -"
       ];
     };
+in
+{
+  flake.modules.nixos.syncthing-laptop = laptopModule;
+  flake.modules.nixos.laptop-file-sync = laptopModule;
 }

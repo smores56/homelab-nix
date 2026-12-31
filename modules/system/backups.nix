@@ -31,18 +31,12 @@ let
       throw "homelab.backups: backup source ${source} is outside /raw and /state";
 
   legacyJobs = {
-    files = {
-      sources = [ "/raw/files" "/state/syncthing" ];
-    };
     photos = {
       sources = [
         "/raw/photos"
         "/raw/immich-media"
         "/state/immich"
       ];
-    };
-    beszel = {
-      sources = [ "/state/beszel" ];
     };
     github = {
       sources = [ "/raw/github" ];

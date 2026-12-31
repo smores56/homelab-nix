@@ -119,12 +119,54 @@ let
         ];
       };
     };
+
+  hostModule =
+    { config, ... }:
+    {
+      homelab.storage.stateDirs = [
+        {
+          path = "/var/lib/state/syncthing";
+          mode = "0755";
+          user = "root";
+          group = "root";
+        }
+        {
+          path = "/var/lib/state/syncthing/config";
+          mode = "0750";
+          user = "1000";
+          group = "1000";
+        }
+        {
+          path = "/var/lib/state/syncthing/versions";
+          mode = "0750";
+          user = "1000";
+          group = "1000";
+        }
+      ];
+      homelab.backups.jobs.files = {
+        sources = [ "/raw/files" "/state/syncthing" ];
+      };
+      homelab.guestNetwork.egress = [ "syncthing" ];
+
+      # Tailscale peers reach Syncthing's sync protocol through the host
+      # address; the guest tap has no route from the tailnet on its own.
+      networking.nftables.tables.homelab_syncthing_dnat = {
+        family = "ip";
+        content = ''
+          chain prerouting {
+            type nat hook prerouting priority dstnat; policy accept;
+            iifname "${config.services.tailscale.interfaceName}" tcp dport ${toString port} dnat to ${address}:${toString port}
+            iifname "${config.services.tailscale.interfaceName}" udp dport ${toString port} dnat to ${address}:${toString port}
+          }
+        '';
+      };
+    };
 in
 {
   config = lib.mkMerge [
     {
       guests.syncthing = {
-        inherit address port;
+        inherit address port hostModule;
         module = guestModule;
       };
     }
@@ -144,6 +186,7 @@ in
               ];
             };
             cfg = guest.config;
+            hostCfg = inputs.self.nixosConfigurations.smortress.config;
           in
           assert cfg.services.syncthing.enable;
           assert cfg.services.syncthing.dataDir == "/var/lib/state/syncthing";
@@ -157,6 +200,21 @@ in
           assert cfg.users.groups.syncthing.gid == 1000;
           assert builtins.hasAttr "syncthing-seed-config" cfg.systemd.services;
           assert builtins.filter (a: !a.assertion) cfg.assertions == [ ];
+          assert builtins.elem "d /var/lib/state/syncthing 0755 root root -" hostCfg.systemd.tmpfiles.rules;
+          assert builtins.elem "d /var/lib/state/syncthing/config 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules;
+          assert builtins.elem "d /var/lib/state/syncthing/versions 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules;
+          assert hostCfg.services.restic.backups.files-r2.paths == [ "/raw/files" "/state/syncthing" ];
+          assert lib.hasInfix "ip saddr 10.0.0.5 ip daddr != 10.0.0.0/24 accept" hostCfg.networking.firewall.extraForwardRules;
+          assert hostCfg.networking.nftables.tables ? homelab_syncthing_dnat;
+          assert
+            lib.hasInfix
+              ''iifname "${hostCfg.services.tailscale.interfaceName}" tcp dport 22000 dnat to 10.0.0.5:22000''
+              hostCfg.networking.nftables.tables.homelab_syncthing_dnat.content;
+          assert
+            lib.hasInfix
+              ''iifname "${hostCfg.services.tailscale.interfaceName}" udp dport 22000 dnat to 10.0.0.5:22000''
+              hostCfg.networking.nftables.tables.homelab_syncthing_dnat.content;
+          assert !(lib.hasInfix "22000" hostCfg.networking.nftables.tables.homelab_guest_nat.content);
           pkgs.runCommand "check-service-syncthing" { } "touch $out";
       };
     }

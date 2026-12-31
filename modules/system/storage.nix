@@ -44,10 +44,6 @@ let
         { path = "/var/lib/state/immich"; mode = "0751"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/immich/postgres"; mode = "0700"; user = "71"; group = "71"; }
         { path = "/var/lib/state/immich/dumps"; mode = "0700"; user = "71"; group = "71"; }
-        { path = "/var/lib/state/syncthing"; mode = "0755"; user = "root"; group = "root"; }
-        { path = "/var/lib/state/syncthing/config"; mode = "0750"; user = "1000"; group = "1000"; }
-        { path = "/var/lib/state/syncthing/versions"; mode = "0750"; user = "1000"; group = "1000"; }
-        { path = "/var/lib/state/beszel"; mode = "0750"; user = "root"; group = "root"; }
         { path = "/var/lib/state/collectors"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/collectors/mbsync"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/collectors/vdirsyncer"; mode = "0750"; user = "1000"; group = "1000"; }
@@ -290,8 +286,6 @@ in
         throw "storage check failed: snapshots tmpfiles rule"
       else if !(hasRule "d /var/lib/state/agent/local 0750 967 967") then
         throw "storage check failed: agent uid 967 tmpfiles rule"
-      else if !(hasRule "d /var/lib/state/beszel 0750 root root") then
-        throw "storage check failed: beszel root tmpfiles rule"
       else if !(hasRule "d /var/lib/state/immich 0751 1000 1000") then
         throw "storage check failed: immich state traversal mode"
       else if !(hasRule "d /var/lib/cache/immich/media 0750 1000 1000") then

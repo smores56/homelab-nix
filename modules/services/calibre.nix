@@ -458,7 +458,10 @@ in
           ok =
             hostCfg.networking.nftables.tables ? homelab_guest_network
             && lib.hasInfix
-              "ip saddr { 10.0.0.7 } ip daddr != 10.0.0.0/24 masquerade"
+              "10.0.0.7"
+              hostCfg.networking.nftables.tables.homelab_guest_network.content
+            && lib.hasInfix
+              "ip daddr != 10.0.0.0/24 masquerade"
               hostCfg.networking.nftables.tables.homelab_guest_network.content;
           msg = "host derived guest NAT source";
         }

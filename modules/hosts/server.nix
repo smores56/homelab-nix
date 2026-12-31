@@ -9,7 +9,7 @@
       storage
       backups
       github-capture
-      beszel-agent
+      host-monitoring
       gpu-host
       tailscale-serve
       cache
@@ -27,7 +27,6 @@
             restartUnits = [ "microvm@${guest}.service" ];
           };
 
-          tailscaleIface = config.services.tailscale.interfaceName;
           guestIface = name:
             (builtins.head config.microvm.vms.${name}.evaluatedConfig.config.microvm.interfaces).id;
           guestAddress = name:
@@ -38,7 +37,6 @@
             );
           egressGuests = [
             "immich"
-            "syncthing"
             "agent-gateway"
             "agent-browser"
             "collectors"
@@ -89,11 +87,6 @@
               chain postrouting {
                 type nat hook postrouting priority srcnat; policy accept;
                 ip saddr { ${natSources} } ip daddr != 10.0.0.0/24 masquerade
-              }
-              chain prerouting {
-                type nat hook prerouting priority dstnat; policy accept;
-                iifname "${tailscaleIface}" tcp dport 22000 dnat to ${guestAddress "syncthing"}:22000
-                iifname "${tailscaleIface}" udp dport 22000 dnat to ${guestAddress "syncthing"}:22000
               }
             '';
           };
@@ -157,16 +150,6 @@
               sopsFile = ../../secrets/smortress/backups.yaml;
               format = "yaml";
             };
-            beszel-agent-key = {
-              sopsFile = ../../secrets/smortress/beszel.yaml;
-              format = "yaml";
-              restartUnits = [ "beszel-agent.service" ];
-            };
-            beszel-agent-token = {
-              sopsFile = ../../secrets/smortress/beszel.yaml;
-              format = "yaml";
-              restartUnits = [ "beszel-agent.service" ];
-            };
             immich-db-password = guestSecret "immich" ../../secrets/smortress/immich.yaml;
             agent-coding-password = guestSecret "agent-coding" ../../secrets/smortress/agent-coding.yaml;
             agent-assistant-password = guestSecret "agent-assistant" ../../secrets/smortress/agent-assistant.yaml;
@@ -191,10 +174,6 @@
             {
               service = "svc:immich";
               target = "http://10.0.0.2:2283";
-            }
-            {
-              service = "svc:dashboard";
-              target = "http://10.0.0.6:8090";
             }
             {
               service = "svc:root-access";
