@@ -156,8 +156,8 @@ in
         (require (server.nix.sshServe.protocol == "ssh-ng") "smortress nix.sshServe must use ssh-ng")
         (require (!server.nix.sshServe.trusted)
           "smortress nix.sshServe must stay untrusted")
-        (require (!lib.elem "nix-ssh" server.nix.settings.trusted-users)
-          "smortress must not make nix-ssh a trusted Nix user")
+        (require (server.nix.settings.trusted-users == [ "root" ])
+          "smortress trusted-users must be exactly [ \"root\" ]")
         (require server.nix.settings.require-sigs
           "smortress must require signatures for imported store paths")
         (require (
