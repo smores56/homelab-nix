@@ -118,6 +118,10 @@ in
             Unit = "github-capture.service";
           };
         };
+
+        homelab.backups.jobs.github = {
+          sources = [ "/raw/github" ];
+        };
       };
     };
 
@@ -128,6 +132,7 @@ in
         system = "x86_64-linux";
         modules = [
           config.flake.modules.nixos.github-capture
+          config.flake.modules.nixos.backups
           {
             system.stateVersion = "26.05";
             networking.hostName = "github-capture-check";
@@ -168,6 +173,12 @@ in
         (require timer.timerConfig.Persistent "github-capture timer must be persistent")
         (require (timer.timerConfig.OnCalendar == "Sat *-*-* 21:00:00") "github-capture timer schedule is wrong")
         (require (timer.timerConfig.Unit == "github-capture.service") "github-capture timer unit is wrong")
+        (require (c.homelab.backups.jobs ? github && c.homelab.backups.jobs.github.sources == [ "/raw/github" ])
+          "github backup job sources are wrong")
+        (require (
+          c.services.restic.backups ? github-r2
+          && c.services.restic.backups.github-r2.paths == [ "/raw/github" ]
+        ) "github-r2 backup paths are wrong")
         (require (lib.all (a: a.assertion) c.assertions)
           "github-capture NixOS assertions failed: ${lib.concatMapStringsSep "; " (a: a.message or "?") (builtins.filter (a: !a.assertion) c.assertions)}")
       ];

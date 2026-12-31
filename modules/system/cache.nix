@@ -1,12 +1,17 @@
-{ inputs, lib, ... }:
+{ inputs, lib, config, ... }:
 let
+  tailscaleServeModule = config.flake.modules.nixos.tailscale-serve;
+
   cacheModule =
     { config, lib, ... }:
     let
       cfg = config.homelab.cache;
     in
     {
-      imports = [ inputs.sops-nix.nixosModules.sops ];
+      imports = [
+        inputs.sops-nix.nixosModules.sops
+        tailscaleServeModule
+      ];
 
       options.homelab.cache = {
         enable = lib.mkOption {
@@ -73,6 +78,13 @@ let
             wants = [ "sops-install-secrets.service" ];
             after = [ "sops-install-secrets.service" ];
           };
+
+          homelab.tailscaleServe.routes = [
+            {
+              service = "svc:cache";
+              target = "http://${cfg.listenAddress}:${toString cfg.port}";
+            }
+          ];
         })
       ];
     };

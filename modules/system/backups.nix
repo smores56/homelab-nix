@@ -30,12 +30,6 @@ let
     else
       throw "homelab.backups: backup source ${source} is outside /raw and /state";
 
-  legacyJobs = {
-    github = {
-      sources = [ "/raw/github" ];
-    };
-  };
-
   mkSnapshotScript =
     pkgs:
     pkgs.writeShellApplication {
@@ -382,8 +376,7 @@ let
             }
           );
           default = { };
-          apply = jobs: legacyJobs // jobs;
-          description = "Additional backup jobs contributed by features; names override legacy jobs.";
+          description = "Backup jobs contributed by features.";
         };
       };
 
@@ -492,7 +485,7 @@ let
         [
           {
             ok = lib.sort builtins.lessThan (builtins.attrNames c.services.restic.backups) == lib.sort builtins.lessThan expectedNames;
-            msg = "backup job set differs from the 10 expected units across 3 targets";
+            msg = "backup job set differs from the expected units across 3 targets";
           }
           {
             ok = !(builtins.hasAttr "zot-ssd" c.services.restic.backups);

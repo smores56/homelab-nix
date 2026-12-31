@@ -581,12 +581,33 @@ let
       expectedNatSources = lib.concatStringsSep ", " (
         lib.unique (map (name: guests.${name}.address) host.homelab.guestNetwork.egress)
       );
+      missingEgressRule = builtins.filter (
+        name:
+        let
+          g = guests.${name};
+        in
+        !(lib.hasInfix "iifname \"${interfaceFor name}\" ip saddr ${g.address} ip daddr != 10.0.0.0/24 accept" host.networking.firewall.extraForwardRules)
+      ) host.homelab.guestNetwork.egress;
+      missingMeshRule = builtins.filter (
+        entry:
+        let
+          from = guests.${entry.from};
+          to = guests.${entry.to};
+        in
+        !(lib.hasInfix
+          "iifname \"${interfaceFor entry.from}\" ip saddr ${from.address} ip daddr ${to.address} tcp dport { ${lib.concatMapStringsSep ", " toString entry.ports} } accept"
+          host.networking.firewall.extraForwardRules)
+      ) host.homelab.guestNetwork.mesh;
       failedAssertions = builtins.filter (a: !a.assertion) host.assertions;
     in
     if builtins.attrNames host.microvm.vms != expectedVms then
       throw "guest actual-host check failed: microvm.vms mismatch"
     else if missingForwardRule != [ ] then
       throw "guest actual-host check failed: forward rules for ${lib.concatStringsSep ", " missingForwardRule}"
+    else if missingEgressRule != [ ] then
+      throw "guest actual-host check failed: egress rules for ${lib.concatStringsSep ", " missingEgressRule}"
+    else if missingMeshRule != [ ] then
+      throw "guest actual-host check failed: mesh rules for ${builtins.toJSON missingMeshRule}"
     else if !host.networking.firewall.filterForward then
       throw "guest actual-host check failed: forward filter disabled"
     else if !(host.networking.nftables.tables ? homelab_guest_source) then

@@ -38,16 +38,6 @@ let
         "history"
         "sdlc"
       ];
-
-      legacyStateDirs = [
-        { path = "/var/lib/state/agent"; mode = "0755"; user = "root"; group = "root"; }
-      ];
-
-      legacyCacheDirs = [
-        { path = "/var/lib/cache"; mode = "0755"; user = "root"; group = "root"; }
-      ];
-
-      mkDirs = dirs: map (d: dir d.path d.mode d.user d.group) dirs;
     in
     {
       options.homelab.storage = {
@@ -185,6 +175,7 @@ let
             # Root-owned parent so systemd-tmpfiles can create and chown the
             # nested root, 1000, 967, and 71 state directories safely.
             (dir "/var/lib/state" "0751" "root" "root")
+            (dir "/var/lib/cache" "0755" "root" "root")
           ]
           ++ map (group: dir "/var/srv/${group}" "0750" "smores" "smores") rawGroups
           ++ map (group: acl "/var/srv/${group}" rawGroupAcl) rawAclGroups
@@ -196,8 +187,8 @@ let
             (dir "/var/home/smores/Documents" "0750" "smores" "smores")
             (acl "/var/home/smores/Documents" "u:1000:rwx,d:u:1000:rwx,d:u:smores:rwx,m::rwx,d:m::rwx")
           ]
-          ++ mkDirs (legacyStateDirs ++ cfg.stateDirs)
-          ++ mkDirs (legacyCacheDirs ++ cfg.cacheDirs);
+          ++ map (d: dir d.path d.mode d.user d.group) cfg.stateDirs
+          ++ map (d: dir d.path d.mode d.user d.group) cfg.cacheDirs;
       };
     };
 in
@@ -266,6 +257,8 @@ in
         throw "storage check failed: /var/srv must be root-owned so raw groups cannot be renamed"
       else if !(hasRule "d /var/lib/state 0751 root root") then
         throw "storage check failed: /var/lib/state must be root-owned for nested state tmpfiles"
+      else if !(hasRule "d /var/lib/cache 0755 root root") then
+        throw "storage check failed: /var/lib/cache base tmpfiles rule"
       else if !(hasRule "A+ /var/srv/photos")
         || !(hasRule "u:smores:rwX")
         || !(hasRule "d:u:smores:rwX")

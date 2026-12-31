@@ -4,6 +4,7 @@
     system = "x86_64-linux";
     modules = (with config.flake.modules.nixos; [
       base
+      agent-common-host
       deploy
       guests
       storage
@@ -11,7 +12,6 @@
       github-capture
       host-monitoring
       gpu-host
-      tailscale-serve
       cache
       server-hardware
     ]) ++ [
@@ -44,12 +44,6 @@
 
           homelab.deploy.sopsFile = ../../secrets/smortress/deploy.yaml;
 
-          homelab.tailscaleServe.routes = [
-            {
-              service = "svc:cache";
-              target = "http://127.0.0.1:5000";
-            }
-          ];
           homelab.base = {
             # The live server user is 1001:1001 (the laptop stays 1000:1000);
             # restored raw/home files and ACLs depend on this.
