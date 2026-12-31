@@ -37,8 +37,6 @@
               )
             );
           egressGuests = [
-            # Metadata providers, cover downloads and release checks.
-            "calibre"
             "immich"
             "syncthing"
             "agent-gateway"
@@ -99,10 +97,6 @@
               }
             '';
           };
-
-          # Pull the runner installer into every calibre VM start so a rebuild
-          # launches the new runner rather than the previous current symlink.
-          systemd.services."microvm@calibre".wants = [ "install-microvm-calibre.service" ];
 
           # The Warpgate guest reads the coding key from its shared state dir;
           # publish only the public half from the host before its VM starts.
@@ -193,10 +187,6 @@
             {
               service = "svc:cache";
               target = "http://127.0.0.1:5000";
-            }
-            {
-              service = "svc:calibre";
-              target = "http://10.0.0.7:8083";
             }
             {
               service = "svc:immich";

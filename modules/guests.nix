@@ -552,6 +552,9 @@ let
         modules = [
           guestsHostModule
           proxyModule
+          config.flake.modules.nixos.storage
+          config.flake.modules.nixos.backups
+          config.flake.modules.nixos.tailscale-serve
           {
             system.stateVersion = "26.05";
             networking.hostName = "guest-host-actual-test";
@@ -574,6 +577,10 @@ let
         in
         !(lib.hasInfix "ip daddr ${g.address} tcp dport ${toString g.port} accept" host.networking.firewall.extraForwardRules)
       ) expectedVms;
+      hasGuestNat = host.networking.nftables.tables ? homelab_guest_network;
+      expectedNatSources = lib.concatStringsSep ", " (
+        lib.unique (map (name: guests.${name}.address) host.homelab.guestNetwork.egress)
+      );
       failedAssertions = builtins.filter (a: !a.assertion) host.assertions;
     in
     if builtins.attrNames host.microvm.vms != expectedVms then
@@ -584,8 +591,12 @@ let
       throw "guest actual-host check failed: forward filter disabled"
     else if !(host.networking.nftables.tables ? homelab_guest_source) then
       throw "guest actual-host check failed: guest source table missing"
-    else if host.networking.nftables.tables ? homelab_guest_network then
+    else if host.homelab.guestNetwork.egress == [ ] && hasGuestNat then
       throw "guest actual-host check failed: unexpected guest network NAT table"
+    else if host.homelab.guestNetwork.egress != [ ] && !hasGuestNat then
+      throw "guest actual-host check failed: derived guest network NAT table missing"
+    else if host.homelab.guestNetwork.egress != [ ] && !(lib.hasInfix "ip saddr { ${expectedNatSources} } ip daddr != 10.0.0.0/24 masquerade" host.networking.nftables.tables.homelab_guest_network.content) then
+      throw "guest actual-host check failed: derived guest network NAT rule missing"
     else if !(lib.all (d: builtins.hasAttr d host.services.caddy.virtualHosts) expectedProxy) then
       throw "guest actual-host check failed: caddy virtual hosts"
     else if failedAssertions != [ ] then

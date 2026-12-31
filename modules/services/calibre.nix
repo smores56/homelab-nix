@@ -17,11 +17,13 @@
 # non-empty originals folder, so migration is a one-time UI confirmation.
 #
 # The service runs with ProtectSystem=strict and only the state share in
-# ReadWritePaths, keeping /srv/books read-only inside the service; backups
-# cover both /raw/books and /state/calibre.
+# ReadWritePaths, keeping /srv/books read-only inside the service.
 #
-# CWA needs outbound internet access for metadata providers, cover downloads
-# and release checks, so server.nix lists "calibre" in egressGuests.
+# guests.calibre.hostModule owns the host wiring: the state directory in
+# homelab.storage.stateDirs, the books backup job covering /raw/books and
+# /state/calibre, CWA's outbound access in homelab.guestNetwork.egress for
+# metadata providers, cover downloads and release checks, the Tailscale Serve
+# route, and the runner install ordering.
 { inputs, lib, ... }:
 let
   address = "10.0.0.7";
@@ -179,10 +181,32 @@ let
         };
       };
     };
+
+  hostModule = {
+    homelab.storage.stateDirs = [
+      {
+        path = stateDir;
+        mode = "0750";
+        user = "1000";
+        group = "1000";
+      }
+    ];
+    homelab.backups.jobs.books = {
+      sources = [ "/raw/books" "/state/calibre" ];
+    };
+    homelab.guestNetwork.egress = [ "calibre" ];
+    homelab.tailscaleServe.routes = [
+      {
+        service = "svc:calibre";
+        target = "http://${address}:${toString port}";
+      }
+    ];
+    systemd.services."microvm@calibre".wants = [ "install-microvm-calibre.service" ];
+  };
 in
 {
   guests.calibre = {
-    inherit address port domain;
+    inherit address port domain hostModule;
     mem = 1024;
     module = guestModule;
     credentials.admin-password = {
@@ -200,6 +224,7 @@ in
       svc = guestCfg.systemd.services.calibre;
       hostCfg = inputs.self.nixosConfigurations.smortress.config;
       edgeCfg = inputs.self.nixosConfigurations.smoresnet.config;
+      calibreIface = (builtins.head guestCfg.microvm.interfaces).id;
       shares = map (s: {
         inherit (s) proto tag source mountPoint;
         readOnly = s.readOnly or false;
@@ -422,6 +447,20 @@ in
             r: r.service == "svc:calibre" && r.target == "http://10.0.0.7:8083"
           ) hostCfg.homelab.tailscaleServe.routes;
           msg = "Tailscale Serve route";
+        }
+        {
+          ok = lib.hasInfix
+            ''iifname "${calibreIface}" ip saddr 10.0.0.7 ip daddr != 10.0.0.0/24 accept''
+            hostCfg.networking.firewall.extraForwardRules;
+          msg = "host derived egress rule";
+        }
+        {
+          ok =
+            hostCfg.networking.nftables.tables ? homelab_guest_network
+            && lib.hasInfix
+              "ip saddr { 10.0.0.7 } ip daddr != 10.0.0.0/24 masquerade"
+              hostCfg.networking.nftables.tables.homelab_guest_network.content;
+          msg = "host derived guest NAT source";
         }
         {
           ok = edgeCfg.homelab.edge.caddy.guestUpstreams."calibre.sammohr.dev" == "https://calibre.stonecat-jazz.ts.net";

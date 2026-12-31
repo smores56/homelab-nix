@@ -1,4 +1,11 @@
-{ inputs, config, ... }:
+{ lib, config, inputs, ... }:
+let
+  # Public guest domains answer on their Tailscale Services on smortress,
+  # never on the server's own name/443.
+  guestUpstreams = lib.mapAttrs' (
+    name: g: lib.nameValuePair g.domain "https://${name}.stonecat-jazz.ts.net"
+  ) (lib.filterAttrs (_: g: g.domain != null) config.guests);
+in
 {
   flake.nixosConfigurations.smoresnet = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
@@ -21,16 +28,11 @@
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvQsrwP/Tgd4Ih6NPFm+qvfxFirio2KkX/8g1au0RlI"
           ];
         };
-        # Public guest names answer on their Tailscale Services on smortress,
-        # never on the server's own name/443; the cache Service is the Harmonia
-        # backend on smortress (phase 6 DNS/ACL step).
+        # The cache Service is the Harmonia backend on smortress (phase 6
+        # DNS/ACL step).
         homelab.edge.caddy = {
           cacheUpstream = "https://cache.stonecat-jazz.ts.net";
-          guestUpstreams = {
-            "photos.sammohr.dev" = "https://immich.stonecat-jazz.ts.net";
-            "calibre.sammohr.dev" = "https://calibre.stonecat-jazz.ts.net";
-            "wallpapers.sammohr.dev" = "https://wallpapers.stonecat-jazz.ts.net";
-          };
+          inherit guestUpstreams;
         };
         homelab.edge.recovery.repository = "s3:https://385f7d47e2e8438fbda5d6f76d760434.r2.cloudflarestorage.com/homelab-restic/smortress";
         sops.secrets = {

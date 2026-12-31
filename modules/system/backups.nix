@@ -41,9 +41,6 @@ let
         "/state/immich"
       ];
     };
-    books = {
-      sources = [ "/raw/books" "/state/calibre" ];
-    };
     beszel = {
       sources = [ "/state/beszel" ];
     };
