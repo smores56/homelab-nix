@@ -2,6 +2,9 @@
 {
   flake.modules.homeManager.git =
     { config, lib, pkgs, ... }:
+    let
+      reposRoot = "~/Repos";
+    in
     {
       programs.git = {
         enable = true;
@@ -24,6 +27,7 @@
           };
           pull.rebase = true;
           push.autoSetupRemote = true;
+          push.default = "upstream";
           fetch.prune = true;
           rebase = {
             autoStash = true;
@@ -52,10 +56,10 @@
             name = "Sam Mohr";
             email = "sam@sammohr.dev";
           };
-          ghq.root = "~/Repos";
+          ghq.root = reposRoot;
           smores = {
             flow = "local";
-            reposRoot = "~/Repos";
+            reposRoot = reposRoot;
             reposDepth = 3;
           };
         };

@@ -68,8 +68,9 @@ These rules apply to everyone working in `smores56/homelab-nix`. Read
   worktrees and `wt remove <slug>` after landing. Never share a worktree, and
   do not work in the main checkout.
 - Clone repositories with `ghq get <owner/repo>` on managed hosts (`gc` in
-  fish); the coding guest has no GitHub credential and uses `git clone` or
-  agent-tools. Checkouts live at `~/Repos/<host>/<owner>/<repo>`.
+  fish); the coding guest has no GitHub credential and uses `ghq get` or
+  `git clone` for public repos and agent-tools for private repos. Checkouts
+  live at `~/Repos/<host>/<owner>/<repo>`.
 - Branch shape: `<slug>`. Conventional Commits
   (`type(scope): description`), one task per commit, commit before running
   the gate.

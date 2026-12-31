@@ -210,6 +210,8 @@
       require = cond: message: if cond then null else message;
       errors = lib.filter (x: x != null) [
         (require (home.programs.git.settings.ghq.root == "~/Repos") "Home Manager git config lacks ghq.root = ~/Repos")
+        (require (home.programs.git.settings.smores.reposRoot == "~/Repos") "Home Manager smores.reposRoot drifted from ghq.root")
+        (require (home.programs.git.settings.push.default == "upstream") "Home Manager git config lacks push.default = upstream")
         (require (lib.any (p: lib.getName p == "ghq") home.home.packages) "ghq is not in Home Manager packages")
         (require (lib.any (p: lib.getName p == "worktrunk") home.home.packages) "worktrunk is not in Home Manager packages")
         (require home.programs.worktrunk.enable "Worktrunk is not enabled")

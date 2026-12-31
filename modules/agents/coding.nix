@@ -85,6 +85,7 @@ let
       ${installDir "0700" "${cfg.stateDir}/.config/shell/opencode"}
       ${installDir "0700" "${cfg.stateDir}/.ssh"}
       ${installDir "0700" "${cfg.stateDir}/workspace"}
+      ${installDir "0700" "${cfg.stateDir}/Repos"}
       ${installDir "0700" "${cfg.stateDir}/.local"}
       ${installDir "0700" "${cfg.stateDir}/.local/bin"}
 
@@ -539,6 +540,7 @@ in
             shellWrapper)
           (lib.any (p: (p.pname or "") == "ghq") coding.systemd.services.opencode-coding.path)
           (lib.any (p: (p.pname or "") == "worktrunk") coding.systemd.services.opencode-coding.path)
+          (lib.hasInfix "/var/lib/state/agent/coding/Repos" prepare)
           (lib.hasInfix "cp -R --" prepare)
           (lib.hasInfix "plugins/one-coordinator" prepare)
           (lib.hasInfix "serve --hostname 0.0.0.0 --port 49374" start)

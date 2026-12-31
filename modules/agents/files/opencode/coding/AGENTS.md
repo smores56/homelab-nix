@@ -6,8 +6,8 @@
 - Start from the problem, not a solution; a suspected approach is context, not the goal
 - Classify every request aloud — quick fix, investigation (read-only), or feature — and act. A feature is a file in the state tree, and runs research → brainstorm → [grill] → plan → human approval → build → review & fix; quick fixes skip the funnel
 - Resuming: the ledger is `$AI_SDLC_STATE/features/<slug>/feature.md` with the design it targets and its tasks; agents read the tree (`sdlc status`, `sdlc check`, `sdlc dream`) and never resume from conversation memory
-- `~/Repos` is the repository root: plain clones at `~/Repos/<host>/<owner>/<repo>`; in the coding guest use `git clone` or the `agent-tools` repository tools, and clone nowhere else
-- Worktrees live inside the repo at `<repo>/.worktrees/<slug>`, never beside or nested; after `git fetch`, create one with `wt switch --create <slug> --base origin/main`, list with `wt list`, clean up after landing with `wt remove <slug>`, and use the path you named
+- `~/Repos` is the repository root: plain clones at `~/Repos/<host>/<owner>/<repo>`; in the coding guest use `ghq get <owner/repo>` for public repos, or `git clone` into that layout / the `agent-tools` repository tools for private repos, and clone nowhere else
+- Worktrees live inside the repo at `<repo>/.worktrees/<slug>`, never beside or nested; after `git fetch`, create one with `wt switch --create <slug> --base origin/main`, list with `wt list`, and clean up after landing with `wt remove <slug>`
 - Worktrunk's generated user-level `post-start` hook copies gitignored local files (`.env*`, `.direnv/`) into new worktrees only when the repo commits a `.worktreeinclude`; homelab-nix carries one, and project `.config/wt.toml` hooks are not added
 - Files for the human go in `/var/home/smores/Documents` (ideas, notes, drafts); every other throwaway file goes in `/tmp`; write nothing else outside the repo
 - Branch shapes: `<slug>` in personal repos; never hand-build another shape
@@ -19,7 +19,7 @@
 - After opening a PR, run the `resolve-pr` skill until it is ready to merge
 - No `Co-Authored-By` trailers; publish work through the repository's normal branch flow
 - How changes land follows the repo:
-  - personal (`~/Repos/github.com/smores56/*`): no PR. Features → worktree → commit and push per change → `review` → **squash merge** to `main` (`git merge --squash`, also `git squash <branch>`; GitHub repos are set to squash-only) → push → remove the worktree and branch with `wt remove <slug>`. Quick fixes commit to `main`. A landed feature is deleted in the commit that lands its claims
+  - personal (`~/Repos/github.com/smores56/*`): no PR unless the repo's ruleset requires one. Features → worktree → commit → publish per change through the `agent-tools` GitHub tools (there is no local `git push` credential) → `review` → **squash merge** to `main` (`git merge --squash`; GitHub repos are set to squash-only) → `git fetch` → remove the worktree and branch with `wt remove <slug>`. Quick fixes go to `main`. A landed feature is deleted in the commit that lands its claims
   - third-party checkouts: follow the repo's contribution rules
 
 # Loop
