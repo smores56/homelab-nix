@@ -347,7 +347,7 @@ in
         }
         {
           ok =
-            guestCfg.microvm.credentialFiles.CALIBRE_ADMIN_PASSWORD
+            (builtins.getAttr "credentialFiles" guestCfg.microvm).CALIBRE_ADMIN_PASSWORD
             == "/run/secrets/calibre-admin-password";
           msg = "guest admin password credential";
         }

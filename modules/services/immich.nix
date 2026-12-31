@@ -1,8 +1,8 @@
 # Immich guest (server, machine learning, PostgreSQL, Valkey).
 #
 # Data layout is inherited from the old Podman layout and the parity checklist.
-# The host paths are created by modules/system/storage.nix; this guest declares
-# the virtiofs shares for them:
+# The host paths, backup job, egress rule and Tailscale Serve route are owned
+# by guests.immich.hostModule; this guest declares the virtiofs shares for them:
 #
 #   Host path                          Guest mount point
 #   ---------------------------------  -------------------------------------
@@ -35,15 +35,14 @@
 # the daily schedule.
 #
 # The database credential is a runtime file supplied by the host (never in the
-# Nix store): microvm.credentialFiles reads
-# /run/secrets/immich-db-password and passes it as the systemd credential
-# `immich-db-password`; immich-db-env materializes the runtime EnvironmentFile
-# /run/immich-db.env (`DB_PASSWORD=<password>`) for stock
-# services.immich.secretsFile before immich-server starts. The default socket
-# connection uses peer auth, and evaluation/builds do not require the host file
-# to exist. A host `guests.immich.credentials.db-password` entry (with its real
-# sopsFile and key, env-file format) or an equivalent host sops.secrets entry
-# with owner microvm, mode 0400 at /run/secrets/immich-db-password provides it.
+# Nix store): the `guests.immich.credentials.db-password` declaration generates
+# host sops.secrets.immich-db-password (owner microvm, mode 0400, restartUnits
+# microvm@immich.service) and passes /run/secrets/immich-db-password into the
+# guest as the systemd credential `immich-db-password`; immich-db-env
+# materializes the runtime EnvironmentFile /run/immich-db.env
+# (`DB_PASSWORD=<password>`) for stock services.immich.secretsFile before
+# immich-server starts. The default socket connection uses peer auth, and
+# evaluation/builds do not require the host file to exist.
 { config, lib, inputs, ... }:
 let
   g = config.guests.immich;
@@ -57,7 +56,6 @@ let
     libraryPath = "/data/library";
     mlCacheDir = "/var/lib/cache/immich/ml-cache";
     valkeyDir = "/var/lib/cache/immich/valkey";
-    databaseSecretFile = "/run/secrets/immich-db-password";
     databaseCredential = "immich-db-password";
     databaseEnvFile = "/run/immich-db.env";
   };
@@ -124,17 +122,6 @@ let
           type = lib.types.str;
           default = defaults.valkeyDir;
           description = "Valkey append-only data directory.";
-        };
-
-        databaseSecretFile = lib.mkOption {
-          type = lib.types.str;
-          default = defaults.databaseSecretFile;
-          description = ''
-            Host-side runtime file passed into the guest with
-            microvm.credentialFiles. It is read as the Immich environment file
-            (normally `DB_PASSWORD=<password>`) and is never added to the Nix
-            store.
-          '';
         };
 
         databaseCredential = lib.mkOption {
@@ -214,8 +201,6 @@ let
           group = "immich";
         };
         users.groups.immich.gid = 1000;
-
-        microvm.credentialFiles.${cfg.databaseCredential} = cfg.databaseSecretFile;
 
         services.immich = {
           enable = true;
@@ -392,9 +377,11 @@ let
     };
 
   checkImmich =
-    hostConfig:
+    guestCfg: hostCfg:
     let
-      c = hostConfig.config;
+      c = guestCfg;
+      guestCredentialFiles = builtins.getAttr "credentialFiles" c.microvm;
+      guestIface = (builtins.head c.microvm.interfaces).id;
       failedAssertions = builtins.filter (a: !a.assertion) c.assertions;
       failed = builtins.filter (f: !f.ok) [
         {
@@ -442,8 +429,9 @@ let
           msg = "services.immich.redis.enable";
         }
         {
-          ok = c.microvm.credentialFiles.${defaults.databaseCredential} == defaults.databaseSecretFile;
-          msg = "database secret host runtime file";
+          ok =
+            guestCredentialFiles."immich-db-password" == "/run/secrets/immich-db-password";
+          msg = "guest database credential file";
         }
         {
           ok = c.services.immich.secretsFile == defaults.databaseEnvFile;
@@ -603,6 +591,56 @@ let
           msg = "state and Postgres tmpfiles ownership";
         }
         {
+          ok = lib.all (rule: builtins.elem rule hostCfg.systemd.tmpfiles.rules) [
+            "d /var/lib/state/immich 0751 1000 1000 -"
+            "d /var/lib/state/immich/postgres 0700 71 71 -"
+            "d /var/lib/state/immich/dumps 0700 71 71 -"
+            "d /var/lib/cache/immich 0755 root root -"
+            "d /var/lib/cache/immich/media 0750 1000 1000 -"
+            "d /var/lib/cache/immich/valkey 0750 1000 1000 -"
+            "d /var/lib/cache/immich/ml-cache 0750 1000 1000 -"
+          ];
+          msg = "host Immich storage tmpfiles rules";
+        }
+        {
+          ok =
+            hostCfg.services.restic.backups.photos-r2.paths
+            == [ "/raw/photos" "/raw/immich-media" "/state/immich" ];
+          msg = "host photos backup sources";
+        }
+        {
+          ok = lib.any (
+            r: r.service == "svc:immich" && r.target == "http://10.0.0.2:2283"
+          ) hostCfg.homelab.tailscaleServe.routes;
+          msg = "host Tailscale Serve route";
+        }
+        {
+          ok = lib.hasInfix
+            ''iifname "${guestIface}" ip saddr 10.0.0.2 ip daddr != 10.0.0.0/24 accept''
+            hostCfg.networking.firewall.extraForwardRules;
+          msg = "host derived egress rule";
+        }
+        {
+          ok =
+            hostCfg.networking.nftables.tables ? homelab_guest_network
+            && lib.hasInfix "10.0.0.2"
+              hostCfg.networking.nftables.tables.homelab_guest_network.content;
+          msg = "host derived guest NAT source";
+        }
+        {
+          ok =
+            let
+              secret = hostCfg.sops.secrets."immich-db-password";
+            in
+            secret.key == "immich-db-password"
+            && secret.format == "yaml"
+            && secret.owner == "microvm"
+            && secret.mode == "0400"
+            && secret.restartUnits == [ "microvm@immich.service" ]
+            && lib.hasSuffix "secrets/smortress/immich.yaml" (toString secret.sopsFile);
+          msg = "host database password SOPS secret";
+        }
+        {
           ok = failedAssertions == [ ];
           msg = "NixOS assertions: ${lib.concatStringsSep "; " (map (a: a.message) failedAssertions)}";
         }
@@ -620,30 +658,81 @@ in
     domain = "photos.sammohr.dev";
     mem = 4096;
     vcpu = 4;
+    hostModule = {
+      homelab.storage.stateDirs = [
+        {
+          path = "/var/lib/state/immich";
+          mode = "0751";
+          user = "1000";
+          group = "1000";
+        }
+        {
+          path = "/var/lib/state/immich/postgres";
+          mode = "0700";
+          user = "71";
+          group = "71";
+        }
+        {
+          path = "/var/lib/state/immich/dumps";
+          mode = "0700";
+          user = "71";
+          group = "71";
+        }
+      ];
+      homelab.storage.cacheDirs = [
+        {
+          path = "/var/lib/cache/immich";
+          mode = "0755";
+          user = "root";
+          group = "root";
+        }
+        {
+          path = "/var/lib/cache/immich/media";
+          mode = "0750";
+          user = "1000";
+          group = "1000";
+        }
+        {
+          path = "/var/lib/cache/immich/valkey";
+          mode = "0750";
+          user = "1000";
+          group = "1000";
+        }
+        {
+          path = "/var/lib/cache/immich/ml-cache";
+          mode = "0750";
+          user = "1000";
+          group = "1000";
+        }
+      ];
+      homelab.backups.jobs.photos = {
+        sources = [ "/raw/photos" "/raw/immich-media" "/state/immich" ];
+      };
+      homelab.guestNetwork.egress = [ "immich" ];
+      homelab.tailscaleServe.routes = [
+        {
+          service = "svc:immich";
+          target = "http://10.0.0.2:2283";
+        }
+      ];
+    };
     module = mkImmichGuest g.port;
+    credentials.db-password = {
+      credential = "immich-db-password";
+      sopsFile = ../../secrets/smortress/immich.yaml;
+      key = "immich-db-password";
+      format = "yaml";
+    };
   };
 
   perSystem = { pkgs, ... }: {
     checks.immich =
       let
-        host = inputs.nixpkgs.lib.nixosSystem {
-          system = "x86_64-linux";
-          modules = [
-            inputs.microvm.nixosModules.microvm
-            (mkImmichGuest 2283)
-            {
-              system.stateVersion = "26.05";
-              networking.hostName = "immich";
-              fileSystems."/" = {
-                device = "/dev/null";
-                fsType = "ext4";
-              };
-            }
-          ];
-        };
+        guestCfg = inputs.self.nixosConfigurations.immich.config;
+        hostCfg = inputs.self.nixosConfigurations.smortress.config;
       in
       pkgs.runCommand "check-immich" { } ''
-        printf '%s' ${lib.escapeShellArg (checkImmich host)} > $out
+        printf '%s' ${lib.escapeShellArg (checkImmich guestCfg hostCfg)} > $out
       '';
   };
 }

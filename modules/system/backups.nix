@@ -9,11 +9,11 @@ let
   };
 
   sourceRoot = source:
-    if source == "/raw/immich-media" then
+    if lib.hasPrefix "/raw/" source && lib.hasSuffix "-media" source then
       {
         root = "cache";
         liveMount = "/var/lib/cache";
-        relative = "immich/media";
+        relative = "${lib.removeSuffix "-media" (lib.removePrefix "/raw/" source)}/media";
       }
     else if lib.hasPrefix "/raw/" source then
       {
@@ -31,13 +31,6 @@ let
       throw "homelab.backups: backup source ${source} is outside /raw and /state";
 
   legacyJobs = {
-    photos = {
-      sources = [
-        "/raw/photos"
-        "/raw/immich-media"
-        "/state/immich"
-      ];
-    };
     github = {
       sources = [ "/raw/github" ];
     };

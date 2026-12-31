@@ -36,7 +36,6 @@
               )
             );
           egressGuests = [
-            "immich"
             "agent-gateway"
             "agent-browser"
             "collectors"
@@ -78,7 +77,6 @@
             (meshRule "agent-assistant" "agent-gateway" [ 18011 18012 ])
             (meshRule "agent-assistant" "inference" [ 8080 ])
             (meshRule "collectors" "agent-gateway" [ 18012 ])
-            (meshRule "agent-gateway" "immich" [ 2283 ])
           ];
 
           networking.nftables.tables.homelab_guest_nat = {
@@ -150,11 +148,9 @@
               sopsFile = ../../secrets/smortress/backups.yaml;
               format = "yaml";
             };
-            immich-db-password = guestSecret "immich" ../../secrets/smortress/immich.yaml;
             agent-coding-password = guestSecret "agent-coding" ../../secrets/smortress/agent-coding.yaml;
             agent-assistant-password = guestSecret "agent-assistant" ../../secrets/smortress/agent-assistant.yaml;
             agent-coding-github-token = guestSecret "agent-gateway" ../../secrets/smortress/agent-gateway.yaml;
-            agent-immich-api-key = guestSecret "agent-gateway" ../../secrets/smortress/agent-gateway.yaml;
             agent-tinyfish-api-key = guestSecret "agent-gateway" ../../secrets/smortress/agent-gateway.yaml;
             collectors-fastmail-mail-password = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
             collectors-fastmail-calendar-password = guestSecret "collectors" ../../secrets/smortress/collectors.yaml;
@@ -170,10 +166,6 @@
             {
               service = "svc:cache";
               target = "http://127.0.0.1:5000";
-            }
-            {
-              service = "svc:immich";
-              target = "http://10.0.0.2:2283";
             }
             {
               service = "svc:root-access";

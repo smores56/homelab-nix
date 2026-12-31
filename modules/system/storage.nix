@@ -40,10 +40,6 @@ let
       ];
 
       legacyStateDirs = [
-        # Postgres (uid 71) must traverse the immich-owned parent.
-        { path = "/var/lib/state/immich"; mode = "0751"; user = "1000"; group = "1000"; }
-        { path = "/var/lib/state/immich/postgres"; mode = "0700"; user = "71"; group = "71"; }
-        { path = "/var/lib/state/immich/dumps"; mode = "0700"; user = "71"; group = "71"; }
         { path = "/var/lib/state/collectors"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/collectors/mbsync"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/collectors/vdirsyncer"; mode = "0750"; user = "1000"; group = "1000"; }
@@ -63,10 +59,6 @@ let
         # The inference guest's llama-cpp service runs as a DynamicUser, so
         # it needs other-execute on the directory to read the 0644 model files.
         { path = "/var/lib/cache/agent/model"; mode = "0751"; user = "1000"; group = "1000"; }
-        { path = "/var/lib/cache/immich"; mode = "0755"; user = "root"; group = "root"; }
-        { path = "/var/lib/cache/immich/media"; mode = "0750"; user = "1000"; group = "1000"; }
-        { path = "/var/lib/cache/immich/valkey"; mode = "0750"; user = "1000"; group = "1000"; }
-        { path = "/var/lib/cache/immich/ml-cache"; mode = "0750"; user = "1000"; group = "1000"; }
       ];
 
       mkDirs = dirs: map (d: dir d.path d.mode d.user d.group) dirs;
@@ -286,10 +278,6 @@ in
         throw "storage check failed: snapshots tmpfiles rule"
       else if !(hasRule "d /var/lib/state/agent/local 0750 967 967") then
         throw "storage check failed: agent uid 967 tmpfiles rule"
-      else if !(hasRule "d /var/lib/state/immich 0751 1000 1000") then
-        throw "storage check failed: immich state traversal mode"
-      else if !(hasRule "d /var/lib/cache/immich/media 0750 1000 1000") then
-        throw "storage check failed: cache target tmpfiles rule"
       else if !(hasRule "d /var/lib/cache/agent/model 0751 1000 1000") then
         throw "storage check failed: inference model traversal mode"
       else if !(hasRule "d /var/srv 0751 root root") then

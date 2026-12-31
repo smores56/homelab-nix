@@ -157,6 +157,22 @@ in
     domain = null;
     user = null;
     group = null;
+    hostModule = {
+      homelab.guestNetwork.mesh = [
+        {
+          from = "agent-gateway";
+          to = "immich";
+          ports = [ 2283 ];
+        }
+      ];
+      sops.secrets.agent-immich-api-key = {
+        sopsFile = ../../secrets/smortress/agent-gateway.yaml;
+        format = "yaml";
+        owner = "microvm";
+        mode = "0400";
+        restartUnits = [ "microvm@agent-gateway.service" ];
+      };
+    };
     module =
       { ... }:
       {

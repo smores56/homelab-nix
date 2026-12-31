@@ -99,7 +99,7 @@
               options = {
                 service = lib.mkOption {
                   type = lib.types.str;
-                  description = "Tailscale Service name, for example svc:immich.";
+                  description = "Tailscale Service name, for example svc:photos.";
                 };
                 protocol = lib.mkOption {
                   type = lib.types.enum [
