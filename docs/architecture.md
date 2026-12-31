@@ -140,6 +140,9 @@ headless profile (`base`, `shell`, `git`, `editor`, `terminal`, `theme`,
 modules where they exist. User services use `systemd.user.*`; Home Manager's
 `services.home-manager.autoUpgrade` follows `main` every 15 minutes, and
 smortress builds the smorespro/smoresnet activation packages for its cache.
+`services.home-manager.autoExpire` prunes generations older than 14 days
+weekly without cleaning the store; the host `nix.gc` timer owns store
+collection.
 
 For files edited often, `mkOutOfStoreSymlink` links into the checkout so
 edits apply without evaluation. Themes are all built at once and switching
@@ -216,10 +219,16 @@ public cache endpoint while each machine uses the tailnet address directly.
 Caddy allows only the cache paths (`/nix-cache-info`, `/*.narinfo`,
 `/nar/*`).
 
-The store is treated as public. To keep the cache useful and safe: never
-build outside pull requests on the server; keep the current and previous
-systems from garbage collection; back up the cache signing key; and watch
-bandwidth. DNS stays in OpenTofu outside this flake.
+The store is treated as public. Never build outside pull requests on the
+server; keep the cache signing key backed up; and watch bandwidth. All three
+hosts run `nix.gc` weekly with `--delete-older-than 14d`, and their Home
+Manager profiles expire generations older than 14 days weekly without running
+a second store collector. The timer deletes profile generations older than
+the cutoff (including comin generations) while keeping each active
+generation, then collects unreachable store paths. Build paths not referenced
+by a retained system or Home Manager generation are not GC-rooted and
+disappear at the next weekly collection. DNS stays in OpenTofu outside this
+flake.
 
 ## Status
 

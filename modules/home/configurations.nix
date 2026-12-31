@@ -18,6 +18,7 @@ let
       config.flake.modules.homeManager.theme
       config.flake.modules.homeManager.tools
       config.flake.modules.homeManager.agents
+      config.flake.modules.homeManager.gc
     ] ++ hostModules ++ [
       ({ config, lib, pkgs, ... }:
         let
