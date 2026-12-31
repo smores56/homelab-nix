@@ -1,7 +1,8 @@
 # Workflow
 - Start from the problem, not a solution; a suspected approach is context, not the goal
-- Classify every request aloud — quick fix, investigation (read-only), or feature — and act. A feature runs research → brainstorm → [grill] → plan → approval → build → review & fix; quick fixes skip the funnel
-- Resuming: the ledger is `$AI_SDLC_STATE/features/<slug>/feature.md` with the design it targets and its tasks; agents read the tree (`sdlc status`, `sdlc check`, `sdlc dream`) and never resume from conversation memory
+- Classify every request aloud — quick fix, investigation (read-only), or feature — and act. A feature is a bead in the estate graph and runs research → brainstorm → [grill] → plan → human approval → build → review & fix; quick fixes skip the funnel
+- Resuming: work state lives in the central estate beads graph; read the relevant design, feature, claim and task beads with `bd show`, `bd list` and `bd ready --json`; claim only approved tasks and never resume from conversation memory
+- `bd` is installed and connected to the shared estate HTTP workspace; the `sdlc` skill describes the graph workflow. Never create a repo-local `.beads` database or run `bd init`
 - `~/Repos` is the repository root: plain clones at `~/Repos/<host>/<owner>/<repo>`; create one with `ghq get <owner/repo>` (`gc` is the fish alias) in an owner shell, or `git clone` when the checkout is disposable, and clone nowhere else
 - Worktrees live inside the repo at `<repo>/.worktrees/<slug>`, never beside or nested; after `git fetch`, create one with `wt switch --create <slug> --base origin/main`, list with `wt list`, and clean up after landing with `wt remove <slug>`. OpenCode starts a fresh shell for each shell-tool call: `wt switch` changes directory only within that call, so pass the worktree path as `workdir` or chain commands with `&&`
 - A migrated branch still tracking an older `origin/smores/<name>` PR head keeps that upstream and pushes with `git push origin HEAD:smores/<name>`; new `<slug>` branches use plain `git push` (`push.autoSetupRemote` sets `origin/<slug>`)
@@ -30,7 +31,7 @@
 - Never `--no-verify` and never edit a test to pass
 
 # Memory
-- Durable facts, preferences, and decisions belong in the repository's own docs, the state tree's decisions, or commit messages
+- Durable facts, preferences, and decisions belong in the repository's own docs, estate beads decisions/comments (`bd`), or commit messages
 - Agent session files are task state, not project memory; an agent's own memory store is for preferences with no home in a repository
 - Never write secrets, tokens, or transient task state into a repository
 - Never print a secret value. Use `grep -l`/`grep -c`, never `grep -rn` over secret config files or `~/.ssh`

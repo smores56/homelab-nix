@@ -4,8 +4,9 @@
 - `smores56/homelab-nix` workflow: branch (`<slug>`), commit, push, `gh pr create`, wait for required check `check`, then `gh pr merge --squash`. Leave the pull request open when the task asks for handoff. Direct pushes to `main`, force-pushes, and branch deletion on `main` are forbidden. This overrides the generic personal-repo "no PR / direct main" landing rule below for this coding guest.
 - Web search uses the `agent-tools` MCP server (`@GATEWAY_MCP_URL@`) `search` tool. The other TinyFish tools are denied.
 - Start from the problem, not a solution; a suspected approach is context, not the goal
-- Classify every request aloud — quick fix, investigation (read-only), or feature — and act. A feature is a file in the state tree, and runs research → brainstorm → [grill] → plan → human approval → build → review & fix; quick fixes skip the funnel
-- Resuming: the ledger is `$AI_SDLC_STATE/features/<slug>/feature.md` with the design it targets and its tasks; agents read the tree (`sdlc status`, `sdlc check`, `sdlc dream`) and never resume from conversation memory
+- Classify every request aloud — quick fix, investigation (read-only), or feature — and act. A feature is a bead in the estate graph and runs research → brainstorm → [grill] → plan → human approval → build → review & fix; quick fixes skip the funnel
+- Resuming: work state lives in the central estate beads graph; read the relevant design, feature, claim and task beads with `bd show`, `bd list` and `bd ready --json`; claim only approved tasks and never resume from conversation memory
+- `bd` is installed and connected to the shared estate HTTP workspace; the `sdlc` skill describes the graph workflow. Never create a repo-local `.beads` database or run `bd init`
 - Worktrees live inside the repo at `<repo>/.worktrees/<slug>`, never beside or nested; after `git fetch`, create one with `wt switch --create <slug> --base origin/main`, list with `wt list`, and clean up after landing with `wt remove <slug>`. OpenCode starts a fresh shell for each shell-tool call: `wt switch` changes directory only within that call, so pass the worktree path as `workdir` or chain commands with `&&`
 - Worktrunk's generated user-level `post-start` hook copies gitignored local files (`.env*`, `.direnv/`) into new worktrees only when the repo commits a `.worktreeinclude`; homelab-nix carries one, and project `.config/wt.toml` hooks are not added
 - Files for the human go in `/var/home/smores/Documents` (ideas, notes, drafts); every other throwaway file goes in `/tmp`; write nothing else outside the repo
@@ -32,7 +33,7 @@
 - Never `--no-verify` and never edit a test to pass
 
 # Memory
-- Durable facts, preferences, and decisions belong in the repository's own docs, the state tree's decisions, or commit messages
+- Durable facts, preferences, and decisions belong in the repository's own docs, estate beads decisions/comments (`bd`), or commit messages
 - Agent session files are task state, not project memory; an agent's own memory store is for preferences with no home in a repository
 - Never write secrets, tokens, or transient task state into a repository
 - Never print a secret value. The transcript stores every tool result verbatim. Use `grep -l`/`grep -c`, never `grep -rn` over secret config files or `~/.ssh`

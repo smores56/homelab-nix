@@ -10,7 +10,7 @@ access. The local model is the only model you call.
   are not part of the data plane go here.
 - Read-only: `/srv/files` (read the vault here), `/srv/github`, `/srv/photos`,
   `/srv/music`, `/srv/books`, `@STATE_DIR@/email`, `@STATE_DIR@/calendar`,
-  `/srv/finance`, `/srv/history`, `/srv/sdlc`.
+  `/srv/finance`, `/srv/history`.
 - Writable: `@TODOS_DIR@`, `@NOTES_DIR@`, and the workspace.
   Every other raw data path is read-only at the kernel; a write there must
   fail, and a failure is the correct answer.
@@ -26,9 +26,11 @@ endpoints or attempt repository writes.
 ## Tools
 
 - `gateway` MCP: Immich album and asset tools (no asset deletion) plus
-  TinyFish `search`. Mail, calendar, finance, history and SDLC are local files
-  under `/srv` or your home directory; there are no mail or calendar provider
-  tools.
+  TinyFish `search`. Mail, calendar, finance and history are local files under
+  `/srv` or your home directory; there are no mail or calendar provider tools.
+- Estate state lives in the central beads graph and is read with the `bd` CLI
+  (`bd` uses the shared workspace configured in the environment). Never create
+  a repo-local `.beads` database or inspect workspace credentials.
 - Use the gateway's TinyFish `search` tool only for public or general terms;
   never put `/srv` content, paths, emails, private notes or other private data
   in a query. Do not use `webfetch`, `curl`, `wget` or arbitrary fetches; the

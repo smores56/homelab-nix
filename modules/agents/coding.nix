@@ -13,6 +13,23 @@ let
       cat ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt ${brokerCaFile} > "$out"
     '';
 
+  beadsHost = "sdlc";
+  beadsPort = 49380;
+  beadsUrl = "http://${beadsHost}:${toString beadsPort}";
+  beadsMetadataText = ''
+    {
+      "database": "beads.db",
+      "backend": "http"
+    }
+  '';
+  beadsHttpTargetText = ''
+    {
+      "url": "${beadsUrl}",
+      "api": "v0",
+      "protocol_preference": "auto"
+    }
+  '';
+
   configText = gatewayMcpUrl:
     lib.replaceStrings
       [ "@AGENT_TOOLS_URL@" ]
@@ -81,6 +98,8 @@ let
       gitConfigFile = pkgs.writeText "agent-coding-git-config" guestGitConfigText;
       gitIgnoreFile = pkgs.writeText "agent-coding-git-ignore" guestGitIgnoreText;
       worktrunkConfigFile = pkgs.writeText "agent-coding-worktrunk-config.toml" guestWorktrunkConfigText;
+      beadsMetadataFile = pkgs.writeText "coding-beads-metadata.json" beadsMetadataText;
+      beadsHttpTargetFile = pkgs.writeText "coding-beads-http-target.json" beadsHttpTargetText;
     in
     ''
       set -euo pipefail
@@ -94,6 +113,9 @@ let
       ${installDir "0700" "${cfg.stateDir}/.config/worktrunk"}
       ${installDir "0700" "${cfg.stateDir}/.config/shell"}
       ${installDir "0700" "${cfg.stateDir}/.config/shell/opencode"}
+      ${installDir "0700" "${cfg.stateDir}/.config/beads"}
+      ${installDir "0700" "${cfg.stateDir}/.config/beads/estate"}
+      ${installDir "0700" "${cfg.stateDir}/.config/beads/estate/.beads"}
       ${installDir "0700" "${cfg.stateDir}/.ssh"}
       ${installDir "0700" "${cfg.stateDir}/workspace"}
       ${installDir "0700" "${cfg.stateDir}/Repos"}
@@ -106,6 +128,8 @@ let
       install -m 0444 -o ${cfg.user} -g ${cfg.group} ${gitIgnoreFile} "$state/.config/git/ignore"
       install -m 0444 -o ${cfg.user} -g ${cfg.group} ${worktrunkConfigFile} "$state/.config/worktrunk/config.toml"
       install -m 0555 -o ${cfg.user} -g ${cfg.group} ${./files/opencode/shell/opencode/bash} "$state/.config/shell/opencode/bash"
+      install -m 0444 -o ${cfg.user} -g ${cfg.group} ${beadsMetadataFile} "$state/.config/beads/estate/.beads/metadata.json"
+      install -m 0444 -o ${cfg.user} -g ${cfg.group} ${beadsHttpTargetFile} "$state/.config/beads/estate/.beads/http_target.json"
       install -m 0400 -o ${cfg.user} -g ${cfg.group} ${sshFile} "$state/.ssh/config"
       rm -f -- "$state/.config/opencode/service.json"
 
@@ -140,6 +164,8 @@ let
       password="$(cat "$credentials/${cfg.passwordCredential}")"
       export OPENCODE_SERVER_PASSWORD="$password"
       ${gitSetupText}
+      token="$(cat "$credentials/BEADS_AUTH_TOKEN")"
+      export BEADS_HTTP_TOKEN="${beadsHost}:${toString beadsPort}=$token"
       exec ${lib.getExe package} serve --hostname ${lib.escapeShellArg cfg.listenAddress} --port ${toString cfg.port}
     '';
 
@@ -173,8 +199,10 @@ let
       };
       noProxy = lib.concatStringsSep "," cfg.noProxy;
       caBundle = mkCaBundle pkgs;
+      beads = pkgs.callPackage ../../packages/beads/package.nix { };
       runtimePackages = [
         cfg.package
+        beads
         pkgs.agent-browser
         pkgs.git
         pkgs.git-lfs
@@ -285,6 +313,7 @@ let
             "10.0.0.23"
             "inference"
             "github.com"
+            "sdlc"
           ];
           description = "Proxy bypass list for local gateway, browser, model and brokered GitHub hosts.";
         };
@@ -388,6 +417,8 @@ let
               SSL_CERT_FILE = "${caBundle}";
               GIT_SSL_CAINFO = "${caBundle}";
               CURL_CA_BUNDLE = "${caBundle}";
+              BEADS_DIR = "${cfg.stateDir}/.config/beads/estate/.beads";
+              BEADS_HTTP_ALLOW_INSECURE = "${beadsHost}:${toString beadsPort}";
             }
             // proxyEnv
             // {
@@ -398,7 +429,10 @@ let
             User = cfg.user;
             Group = cfg.group;
             WorkingDirectory = cfg.stateDir;
-            ImportCredential = [ cfg.passwordCredential ];
+            ImportCredential = [
+              cfg.passwordCredential
+              "BEADS_AUTH_TOKEN"
+            ];
             ExecStartPre = "+${prepare}/bin/agent-coding-prepare";
             ExecStart = "${start}/bin/opencode-start";
             Restart = "always";
@@ -508,6 +542,11 @@ in
           to = "warpgate";
           ports = [ 2222 ];
         }
+        {
+          from = "agent-coding";
+          to = "${beadsHost}";
+          ports = [ beadsPort ];
+        }
       ];
       homelab.tailscaleServe.routes = [
         {
@@ -542,11 +581,18 @@ in
           }
         ];
         homelab.agents.coding.warpgateHost = "warpgate";
+        networking.extraHosts = "10.0.0.9 sdlc\n";
       };
     credentials.password = {
       credential = "OPENCODE_SERVER_PASSWORD";
       sopsFile = ../../secrets/smortress/agent-coding.yaml;
       key = "agent-coding-password";
+      format = "yaml";
+    };
+    credentials.sdlc-token = {
+      credential = "BEADS_AUTH_TOKEN";
+      sopsFile = ../../secrets/smortress/sdlc.yaml;
+      key = "beads-auth-token";
       format = "yaml";
     };
   };
@@ -570,6 +616,7 @@ in
         ''iifname "${ifaceFor from}" ip saddr ${addressFor from} ip daddr ${addressFor to} tcp dport { ${lib.concatMapStringsSep ", " toString ports} } accept'';
       hostSecret = hostCfg.sops.secrets."agent-coding-password";
       caBundle = mkCaBundle pkgs;
+      hostSdlcSecret = hostCfg.sops.secrets."agent-coding-sdlc-token" or null;
       backupExcludes = [
         "/state/agent/coding/.local/share/mise"
         "/state/agent/coding/.cache"
@@ -635,8 +682,11 @@ in
           (lib.hasInfix "url.https://github.com/.insteadOf" start)
           (lib.hasInfix "git@github.com:" start)
           (lib.hasInfix "ssh://git@github.com/" start)
+          (lib.hasInfix "BEADS_AUTH_TOKEN" start)
+          (lib.hasInfix "BEADS_HTTP_TOKEN=\"${beadsHost}:${toString beadsPort}=" start)
           (coding.systemd.services.opencode-coding.serviceConfig.ImportCredential == [
             "OPENCODE_SERVER_PASSWORD"
+            "BEADS_AUTH_TOKEN"
           ])
           (coding.systemd.services ? github-repo-sync)
           (coding.systemd.services.github-repo-sync.serviceConfig.User == "coding")
@@ -650,6 +700,8 @@ in
           (coding.systemd.services.opencode-coding.environment.GIT_SSL_CAINFO == "${caBundle}")
           (coding.systemd.services.opencode-coding.environment.CURL_CA_BUNDLE == "${caBundle}")
           (coding.systemd.services.opencode-coding.environment.HTTPS_PROXY == "http://agent-gateway:18012")
+          (coding.systemd.services.opencode-coding.environment.BEADS_DIR == "/var/lib/state/agent/coding/.config/beads/estate/.beads")
+          (coding.systemd.services.opencode-coding.environment.BEADS_HTTP_ALLOW_INSECURE == "${beadsHost}:${toString beadsPort}")
           (lib.hasInfix "agent-browser" coding.systemd.services.opencode-coding.environment.NO_PROXY)
           (lib.hasInfix "10.0.0.23" coding.systemd.services.opencode-coding.environment.NO_PROXY)
           (lib.hasInfix "github.com" coding.systemd.services.opencode-coding.environment.NO_PROXY)
@@ -668,11 +720,17 @@ in
           (lib.hasInfix "[filter \"lfs\"]" coding.environment.etc.gitconfig.text)
           (lib.hasInfix "git-lfs clean -- %f" coding.environment.etc.gitconfig.text)
           (lib.hasInfix "git-lfs filter-process" coding.environment.etc.gitconfig.text)
+          (lib.hasInfix "sdlc" coding.systemd.services.opencode-coding.environment.NO_PROXY)
           (lib.any (p: lib.hasPrefix "bash" (p.pname or "")) coding.systemd.services.opencode-coding.path)
           (lib.any (p: (p.pname or "") == "agent-browser") coding.systemd.services.opencode-coding.path)
           (lib.any (p: (p.pname or "") == "git-lfs") coding.systemd.services.opencode-coding.path)
           (lib.any (p: (p.pname or "") == "gh") coding.systemd.services.opencode-coding.path)
           (lib.any (p: lib.hasSuffix "github-broker-ca.pem" (toString p)) coding.security.pki.certificateFiles)
+          (lib.any (p: (p.pname or "") == "beads") coding.systemd.services.opencode-coding.path)
+          (lib.hasInfix ".config/beads/estate/.beads/metadata.json" (prepareText pkgs cfg))
+          (lib.hasInfix ".config/beads/estate/.beads/http_target.json" (prepareText pkgs cfg))
+          (lib.hasInfix "http://sdlc:49380" beadsHttpTargetText)
+          (lib.hasInfix "\"backend\": \"http\"" beadsMetadataText)
           (lib.elem 49374 coding.networking.firewall.allowedTCPPorts)
           (lib.elem "/var/lib/state/agent/coding" coding.systemd.services.opencode-coding.unitConfig.RequiresMountsFor)
           (lib.hasInfix "HostName access.test" (sshConfigText cfg))
@@ -707,7 +765,7 @@ in
           (!lib.hasInfix "AGENT_CODING_GITHUB_TOKEN" agents)
           (!lib.hasInfix "agent-coding-github-token" agents)
           (credentialFiles.OPENCODE_SERVER_PASSWORD == "/run/secrets/agent-coding-password")
-          (builtins.attrNames credentialFiles == [ "OPENCODE_SERVER_PASSWORD" ])
+          (builtins.attrNames credentialFiles == [ "BEADS_AUTH_TOKEN" "OPENCODE_SERVER_PASSWORD" ])
           (!(builtins.hasAttr "AGENT_CODING_GITHUB_TOKEN" credentialFiles))
           (!(builtins.hasAttr "AGENT_GITHUB_BROKER_CA_KEY" credentialFiles))
           (!lib.hasInfix "BEGIN PRIVATE KEY" (builtins.toJSON credentialFiles))
@@ -717,6 +775,14 @@ in
           (!lib.hasInfix "AGENT_CODING_GITHUB_TOKEN" start)
           (!lib.hasInfix "AGENT_GITHUB_BROKER_CA_KEY" start)
           (!lib.hasInfix "BEGIN PRIVATE KEY" start)
+          (credentialFiles.BEADS_AUTH_TOKEN == "/run/secrets/agent-coding-sdlc-token")
+          (hostSdlcSecret != null
+            && hostSdlcSecret.key == "beads-auth-token"
+            && hostSdlcSecret.format == "yaml"
+            && hostSdlcSecret.owner == "microvm"
+            && hostSdlcSecret.mode == "0400"
+            && hostSdlcSecret.restartUnits == [ "microvm@agent-coding.service" ]
+            && lib.hasSuffix "secrets/smortress/sdlc.yaml" (toString hostSdlcSecret.sopsFile))
           (lib.all (host: lib.hasInfix host guestCfg.networking.extraHosts) [
             "10.0.0.22 agent-gateway"
             "10.0.0.23 agent-browser"
@@ -727,6 +793,7 @@ in
             "10.0.0.22 uploads.github.com"
             "10.0.0.22 lfs.github.com"
             "10.0.0.22 codeload.github.com"
+            "10.0.0.9 sdlc"
           ])
           (lib.elem "d /var/lib/state/agent/coding 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules)
           (hostCfg.services.restic.backups.agent-coding-r2.paths == [ "/state/agent/coding" ])
@@ -736,6 +803,7 @@ in
             (meshRule "agent-coding" "agent-browser" [ 9222 ])
             (meshRule "agent-coding" "inference" [ 8080 ])
             (meshRule "agent-coding" "warpgate" [ 2222 ])
+            (meshRule "agent-coding" "sdlc" [ 49380 ])
           ])
           (lib.any (
             m: m.from == "agent-coding" && m.to == "agent-gateway" && m.ports == [ 18011 18012 443 ]

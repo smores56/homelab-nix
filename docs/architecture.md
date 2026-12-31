@@ -105,6 +105,55 @@ assistant and collectors remain outside the broker CA trust and `:443` mesh
 rule. Owner setup, PAT/CA custody, the `homelab-nix` ruleset and the live
 smoke procedure are in [agent-github-broker.md](agent-github-broker.md).
 
+## Estate state graph (beads)
+
+One central beads database on `smortress` is the estate's system of record for
+designs, claims, decisions, features, tasks, ideas and reviews. It replaces
+per-machine `ai-sdlc-state` checkouts and the retired `sdlc` CLI.
+
+- **Service and storage.** `modules/services/sdlc.nix` adds the `sdlc`
+  microVM guest (`10.0.0.9:49380`) to `smortress`. Inside the guest a hardened
+  systemd unit runs a pinned Dolt SQL server bound to loopback; a second unit
+  runs `bd serve` with `--allow-non-loopback`, allowed hosts
+  `sdlc.stonecat-jazz.ts.net` and `sdlc`, and a bearer-token file. An
+  idempotent bootstrap initializes one estate database (prefix `sdlc`, custom
+  types `design`, `claim`, `idea`) and enables the events journal for SSE.
+  State lives at `/var/lib/state/sdlc` on the host, mounted read-write only
+  into this guest, and the restic job `sdlc` backs up `/state/sdlc`.
+- **Endpoint and auth.** Tailscale Serve route `svc:sdlc` exposes the API only
+  on the tailnet at `https://sdlc.stonecat-jazz.ts.net`; there is no public
+  Caddy vhost and no guest egress. The shared bearer token is SOPS-encrypted in
+  `secrets/{smortress,smorespro,smoresnet}/sdlc.yaml` (key
+  `beads-auth-token`) and never enters the Nix store.
+- **Trust boundary.** Bearer tokens are full-access and every client shares
+  one token value; revoking one compromised consumer requires rotating it in
+  all three host secret files and restarting the server and clients. Host
+  access is HTTPS over the tailnet; guest-to-service traffic is plaintext HTTP
+  confined to the isolated host-local guest mesh.
+- **Client access.** Home Manager installs `bd` on all three hosts with a
+  shared HTTP-backend workspace at `~/.config/beads/estate/.beads`,
+  `BEADS_DIR` pointing there, and `BEADS_HTTP_TOKEN_COMMAND` reading
+  `/run/secrets/beads-auth-token` at runtime. `agent-coding` and
+  `agent-assistant` also install `bd`, get the token as the
+  `BEADS_AUTH_TOKEN` systemd credential, export `BEADS_HTTP_TOKEN` from it,
+  and point their shared workspace at `http://sdlc:49380` through the guest
+  mesh (`/etc/hosts` entry
+  `10.0.0.9 sdlc`, mesh rule to `sdlc:49380`,
+  `BEADS_HTTP_ALLOW_INSECURE=sdlc:49380`, and `sdlc` in `NO_PROXY`). No client
+  uses a repo-local database.
+- **Graph model and migration.** One database holds every repo's beads; repo
+  ownership is carried by `repo:<name>` labels and metadata. The migration
+  script (`packages/beads/migrate.py`) imports the old state tree, preserving
+  old ids, slugs, paths, statuses and repo scope in metadata while dropping
+  automated claim checks and principle pins; claims are human-reviewed prose,
+  reviews are comments, and principles are guidance in the SDLC skill. After
+  import, `smores56/ai-sdlc-state` is archived as the historical record.
+- **Recovery.** Dolt commit history provides as-of reads and rollback
+  (`bd show --as-of`, Dolt log/checkout); the restic `sdlc` job adds offsite
+  backups. Compaction, pruning and purging are forbidden in normal operation
+  because they destroy that history. `/srv/sdlc` is an unused legacy raw
+  directory and is not state.
+
 ## Hosts and guests
 
 | Machine | Role | Notes |
@@ -123,7 +172,8 @@ on QEMU, not in containers. Guest groups:
 
 - **Services:** Immich (server, ML, Postgres, Valkey), Navidrome, Syncthing,
   Beszel, Calibre-Web Automated, wallpapers, Warpgate with the agent-access
-  page, and the GitHub push webhook receiver (`github-webhook.sammohr.dev`).
+  page, the GitHub push webhook receiver (`github-webhook.sammohr.dev`), and
+  the central beads state service (`sdlc`).
 - **Agents:** coding, assistant, gateway, browser, inference (owns the GPU
   through VFIO), and outbound-only collectors.
 

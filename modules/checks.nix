@@ -96,6 +96,11 @@ let
         restartUnits = [ ];
       }
       {
+        name = "beads-auth-token";
+        sopsFile = "secrets/smortress/sdlc.yaml";
+        restartUnits = [ ];
+      }
+      {
         name = "cache-signing-key";
         sopsFile = "secrets/smortress/cache.yaml";
         restartUnits = [ "harmonia.service" ];
@@ -122,11 +127,21 @@ let
         sopsFile = "secrets/smorespro/deploy.yaml";
         restartUnits = [ ];
       }
+      {
+        name = "beads-auth-token";
+        sopsFile = "secrets/smorespro/sdlc.yaml";
+        restartUnits = [ ];
+      }
     ];
     smoresnet = [
       {
         name = "deploy-notify";
         sopsFile = "secrets/smoresnet/deploy.yaml";
+        restartUnits = [ ];
+      }
+      {
+        name = "beads-auth-token";
+        sopsFile = "secrets/smoresnet/sdlc.yaml";
         restartUnits = [ ];
       }
       {
