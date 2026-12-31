@@ -87,6 +87,24 @@ canonical skill tree and copies the canonical plugin tree into its config. The
 `agent-skills` flake check validates every skill's frontmatter and the required
 skill set.
 
+## GitHub ingress broker
+
+The `agentgateway` broker service owned by `modules/agents/gateway.nix` also
+runs an HTTPS GitHub ingress listener (`githubBroker`, port 443, `dynamicCa`)
+for the coding guest. It terminates TLS with a dedicated broker CA, injects
+the `homelab-nix` fine-grained PAT into the `api.github.com`,
+`github.com` and `uploads.github.com` host routes, and passes through
+`lfs.github.com` verify and public `codeload.github.com` requests. The coding
+feature (`modules/agents/coding.nix`) owns the guest wiring: `gh` and
+`git-lfs`, dummy `GH_TOKEN=brokered`, the credential helper and SSH-to-HTTPS
+rewrites, broker CA trust and `/etc/hosts` mappings for the gateway-owned
+GitHub hosts. The shared egress proxy's `:18012` allowlist/behavior for other
+agents is unchanged, while the retired GitHub MCP upstream listener/route
+(port 18016, `api.githubcopilot.com`) was removed from the egress config;
+assistant and collectors remain outside the broker CA trust and `:443` mesh
+rule. Owner setup, PAT/CA custody, the `homelab-nix` ruleset and the live
+smoke procedure are in [agent-github-broker.md](agent-github-broker.md).
+
 ## Hosts and guests
 
 | Machine | Role | Notes |
