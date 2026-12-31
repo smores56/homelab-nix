@@ -26,6 +26,10 @@ jobs:
 
       - name: Install Nix
         uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: |
+            substituters = https://cache.nixos.org https://cache.sammohr.dev
+            trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= cache.sammohr.dev-1:T9N9F8/E+SeAX49Z4JovNaDJuFBMKDDfQUGpAhLBTrs=
 
       - name: Install iets
         env:
