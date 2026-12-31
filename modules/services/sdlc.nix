@@ -92,6 +92,11 @@ let
         }
       ];
 
+      users.users.${serviceUser} = {
+        home = stateDir;
+        createHome = false;
+      };
+
       systemd.tmpfiles.rules = [
         "d ${stateDir} 0750 ${serviceUser} ${serviceUser} -"
         "d ${workspaceDir} 0750 ${serviceUser} ${serviceUser} -"
@@ -113,8 +118,6 @@ let
           Group = serviceUser;
           WorkingDirectory = stateDir;
           ExecStart = lib.escapeShellArgs ([ "${doltFor pkgs}/bin/dolt" ] ++ doltArgs);
-          StandardOutput = "journal+console";
-          StandardError = "journal+console";
           Restart = "on-failure";
           RestartSec = "5s";
           UMask = "0027";
@@ -147,8 +150,6 @@ let
           Group = serviceUser;
           WorkingDirectory = workspaceDir;
           ExecStart = bootstrapScript pkgs;
-          StandardOutput = "journal+console";
-          StandardError = "journal+console";
           UMask = "0027";
           NoNewPrivileges = true;
           PrivateTmp = true;
@@ -181,8 +182,6 @@ let
           WorkingDirectory = workspaceDir;
           ImportCredential = [ "BEADS_AUTH_TOKEN" ];
           ExecStart = serveScript pkgs;
-          StandardOutput = "journal+console";
-          StandardError = "journal+console";
           Restart = "on-failure";
           RestartSec = "5s";
           UMask = "0027";
@@ -393,6 +392,7 @@ in
       failedClient = builtins.filter (c: !c.ok) clientChecks;
       namedChecks = [
         (check (guestCfg.networking.hostName == "sdlc") "guest hostname")
+        (check (guestCfg.users.users.sdlc.home == stateDir) "guest service home")
         (check (builtins.elem port guestCfg.networking.firewall.allowedTCPPorts) "guest firewall port")
         (check (builtins.filter (a: !a.assertion) guestCfg.assertions == [ ]) "guest assertions")
         (check (shares == [ expectedShare ]) "guest state share")
