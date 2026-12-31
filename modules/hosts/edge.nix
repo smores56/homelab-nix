@@ -34,33 +34,8 @@ in
           cacheUpstream = "https://cache.stonecat-jazz.ts.net";
           inherit guestUpstreams;
         };
+        homelab.deploy.sopsFile = ../../secrets/smoresnet/deploy.yaml;
         homelab.edge.recovery.repository = "s3:https://385f7d47e2e8438fbda5d6f76d760434.r2.cloudflarestorage.com/homelab-restic/smortress";
-        sops.secrets = {
-          deploy-notify = {
-            sopsFile = ../../secrets/smoresnet/deploy.yaml;
-            format = "yaml";
-          };
-          recovery-family-password-hash = {
-            sopsFile = ../../secrets/smoresnet/recovery.yaml;
-            format = "yaml";
-            restartUnits = [ "recovery-reader.service" ];
-          };
-          recovery-restic-password = {
-            sopsFile = ../../secrets/smoresnet/recovery.yaml;
-            format = "yaml";
-            restartUnits = [ "recovery-reader.service" ];
-          };
-          recovery-r2-access-key-id = {
-            sopsFile = ../../secrets/smoresnet/recovery.yaml;
-            format = "yaml";
-            restartUnits = [ "recovery-reader.service" ];
-          };
-          recovery-r2-secret-access-key = {
-            sopsFile = ../../secrets/smoresnet/recovery.yaml;
-            format = "yaml";
-            restartUnits = [ "recovery-reader.service" ];
-          };
-        };
       }
     ];
   };

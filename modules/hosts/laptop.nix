@@ -12,12 +12,7 @@
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvQsrwP/Tgd4Ih6NPFm+qvfxFirio2KkX/8g1au0RlI"
           ];
         };
-        sops.secrets = {
-          deploy-notify = {
-            sopsFile = ../../secrets/smorespro/deploy.yaml;
-            format = "yaml";
-          };
-        };
+        homelab.deploy.sopsFile = ../../secrets/smorespro/deploy.yaml;
       }
     ];
   };

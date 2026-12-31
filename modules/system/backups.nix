@@ -308,6 +308,8 @@ let
       );
     in
     {
+      imports = [ inputs.sops-nix.nixosModules.sops ];
+
       options.homelab.backups = {
         passwordFile = lib.mkOption {
           type = lib.types.str;
@@ -386,6 +388,17 @@ let
       };
 
       config = {
+        sops.secrets = {
+          restic-password = {
+            sopsFile = ../../secrets/smortress/backups.yaml;
+            format = "yaml";
+          };
+          restic-r2-environment = {
+            sopsFile = ../../secrets/smortress/backups.yaml;
+            format = "yaml";
+          };
+        };
+
         services.restic.backups = lib.listToAttrs (
           map (backup: lib.nameValuePair backup.name backup.restic) backups
         );
@@ -686,6 +699,7 @@ in
             {
               system.stateVersion = "26.05";
               networking.hostName = "smortress";
+              sops.age.keyFile = "/run/keys/test-age-key";
               fileSystems."/" = {
                 device = "/dev/null";
                 fsType = "ext4";

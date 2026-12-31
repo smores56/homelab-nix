@@ -88,6 +88,90 @@ let
       ) "homeConfigurations.smoresnet autoUpgrade must keep the 15-minute timer"
     );
   policyErrors = hostErrors ++ headlessErrors ++ edgeErrors ++ serverErrors ++ homeErrors;
+  featureSecretSpecs = {
+    smortress = [
+      {
+        name = "deploy-notify";
+        sopsFile = "secrets/smortress/deploy.yaml";
+        restartUnits = [ ];
+      }
+      {
+        name = "cache-signing-key";
+        sopsFile = "secrets/smortress/cache.yaml";
+        restartUnits = [ "harmonia.service" ];
+      }
+      {
+        name = "host-jobs-github-token";
+        sopsFile = "secrets/smortress/github-capture.yaml";
+        restartUnits = [ "github-capture.service" ];
+      }
+      {
+        name = "restic-password";
+        sopsFile = "secrets/smortress/backups.yaml";
+        restartUnits = [ ];
+      }
+      {
+        name = "restic-r2-environment";
+        sopsFile = "secrets/smortress/backups.yaml";
+        restartUnits = [ ];
+      }
+    ];
+    smorespro = [
+      {
+        name = "deploy-notify";
+        sopsFile = "secrets/smorespro/deploy.yaml";
+        restartUnits = [ ];
+      }
+    ];
+    smoresnet = [
+      {
+        name = "deploy-notify";
+        sopsFile = "secrets/smoresnet/deploy.yaml";
+        restartUnits = [ ];
+      }
+      {
+        name = "recovery-family-password-hash";
+        sopsFile = "secrets/smoresnet/recovery.yaml";
+        restartUnits = [ "recovery-reader.service" ];
+      }
+      {
+        name = "recovery-restic-password";
+        sopsFile = "secrets/smoresnet/recovery.yaml";
+        restartUnits = [ "recovery-reader.service" ];
+      }
+      {
+        name = "recovery-r2-access-key-id";
+        sopsFile = "secrets/smoresnet/recovery.yaml";
+        restartUnits = [ "recovery-reader.service" ];
+      }
+      {
+        name = "recovery-r2-secret-access-key";
+        sopsFile = "secrets/smoresnet/recovery.yaml";
+        restartUnits = [ "recovery-reader.service" ];
+      }
+    ];
+  };
+  featureSecretErrors = lib.concatMap (
+    host:
+    let
+      c = hostConfigs.${host};
+    in
+    lib.concatMap (
+      spec:
+      let
+        secret = c.sops.secrets.${spec.name} or null;
+      in
+      if secret == null then
+        [ "${host}: missing ${spec.name} SOPS secret" ]
+      else
+        require (lib.hasSuffix spec.sopsFile (toString (secret.sopsFile or "")))
+          "${host}: ${spec.name} sopsFile must end with ${spec.sopsFile}"
+        ++ require (secret.format == "yaml") "${host}: ${spec.name} format must be yaml"
+        ++ require (secret.key == spec.name) "${host}: ${spec.name} must read the ${spec.name} key"
+        ++ require (secret.restartUnits == spec.restartUnits)
+          "${host}: ${spec.name} restartUnits must be ${builtins.toJSON spec.restartUnits}"
+    ) featureSecretSpecs.${host}
+  ) (builtins.attrNames featureSecretSpecs);
 in
 {
   perSystem = { pkgs, config, ... }: {
@@ -135,6 +219,11 @@ in
           PY
           touch $out
         '';
+        feature-host-secrets =
+          if featureSecretErrors != [ ] then
+            throw "feature-host-secrets: ${lib.concatStringsSep "; " featureSecretErrors}"
+          else
+            pkgs.writeText "check-feature-host-secrets" "ok\n";
         agent-skills = pkgs.runCommand "check-agent-skills" {
           nativeBuildInputs = [ pkgs.python3 ];
         } ''

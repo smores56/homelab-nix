@@ -42,30 +42,7 @@
             inputs.self.homeConfigurations.smoresnet.activationPackage
           ];
 
-          sops.secrets = {
-            cache-signing-key = {
-              sopsFile = ../../secrets/smortress/cache.yaml;
-              format = "yaml";
-              restartUnits = [ "harmonia.service" ];
-            };
-            host-jobs-github-token = {
-              sopsFile = ../../secrets/smortress/github-capture.yaml;
-              format = "yaml";
-              restartUnits = [ "github-capture.service" ];
-            };
-            deploy-notify = {
-              sopsFile = ../../secrets/smortress/deploy.yaml;
-              format = "yaml";
-            };
-            restic-password = {
-              sopsFile = ../../secrets/smortress/backups.yaml;
-              format = "yaml";
-            };
-            restic-r2-environment = {
-              sopsFile = ../../secrets/smortress/backups.yaml;
-              format = "yaml";
-            };
-          };
+          homelab.deploy.sopsFile = ../../secrets/smortress/deploy.yaml;
 
           homelab.tailscaleServe.routes = [
             {

@@ -6,6 +6,8 @@ let
       cfg = config.homelab.cache;
     in
     {
+      imports = [ inputs.sops-nix.nixosModules.sops ];
+
       options.homelab.cache = {
         enable = lib.mkOption {
           type = lib.types.bool;
@@ -55,6 +57,12 @@ let
           };
         })
         (lib.mkIf cfg.enable {
+          sops.secrets.cache-signing-key = {
+            sopsFile = ../../secrets/smortress/cache.yaml;
+            format = "yaml";
+            restartUnits = [ "harmonia.service" ];
+          };
+
           services.harmonia.cache = {
             enable = true;
             signKeyPaths = [ cfg.signingKeyFile ];
@@ -91,6 +99,12 @@ in
           "Harmonia must start after sops-install-secrets")
         (require (builtins.hasAttr "cache-signing-key" server.sops.secrets)
           "smortress must declare the cache-signing-key SOPS secret")
+        (require (
+          builtins.hasAttr "cache-signing-key" server.sops.secrets
+          && lib.hasSuffix "secrets/smortress/cache.yaml" (toString server.sops.secrets.cache-signing-key.sopsFile)
+          && server.sops.secrets.cache-signing-key.format == "yaml"
+          && server.sops.secrets.cache-signing-key.restartUnits == [ "harmonia.service" ]
+        ) "smortress cache-signing-key must come from secrets/smortress/cache.yaml as YAML and restart harmonia")
         (require (lib.any cacheRoute server.homelab.tailscaleServe.routes)
           "smortress must advertise svc:cache to the loopback Harmonia listener")
         (require (!laptop.services.harmonia.cache.enable) "smorespro must not run Harmonia")

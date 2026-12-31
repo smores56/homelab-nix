@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ inputs, lib, ... }:
 {
   flake.modules.nixos.edge-recovery =
     { config, lib, pkgs, ... }:
@@ -13,6 +13,8 @@
       '';
     in
     {
+      imports = [ inputs.sops-nix.nixosModules.sops ];
+
       options.homelab.edge.recovery = {
         enable = lib.mkOption {
           type = lib.types.bool;
@@ -91,6 +93,29 @@
       };
 
       config = lib.mkIf cfg.enable {
+        sops.secrets = {
+          recovery-family-password-hash = {
+            sopsFile = ../../secrets/smoresnet/recovery.yaml;
+            format = "yaml";
+            restartUnits = [ "recovery-reader.service" ];
+          };
+          recovery-restic-password = {
+            sopsFile = ../../secrets/smoresnet/recovery.yaml;
+            format = "yaml";
+            restartUnits = [ "recovery-reader.service" ];
+          };
+          recovery-r2-access-key-id = {
+            sopsFile = ../../secrets/smoresnet/recovery.yaml;
+            format = "yaml";
+            restartUnits = [ "recovery-reader.service" ];
+          };
+          recovery-r2-secret-access-key = {
+            sopsFile = ../../secrets/smoresnet/recovery.yaml;
+            format = "yaml";
+            restartUnits = [ "recovery-reader.service" ];
+          };
+        };
+
         users.groups.recovery = { };
         users.users.recovery = {
           isSystemUser = true;

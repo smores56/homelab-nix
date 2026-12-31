@@ -13,6 +13,8 @@ in
       cfg = config.homelab.githubCapture;
     in
     {
+      imports = [ inputs.sops-nix.nixosModules.sops ];
+
       options.homelab.githubCapture = {
         enable = lib.mkOption {
           type = lib.types.bool;
@@ -60,6 +62,12 @@ in
       };
 
       config = lib.mkIf cfg.enable {
+        sops.secrets.host-jobs-github-token = {
+          sopsFile = ../../secrets/smortress/github-capture.yaml;
+          format = "yaml";
+          restartUnits = [ "github-capture.service" ];
+        };
+
         systemd.services.github-capture = {
           description = "Capture the GitHub account into /srv/github";
           documentation = [ "https://github.com/smores56/homelab" ];
@@ -123,6 +131,7 @@ in
           {
             system.stateVersion = "26.05";
             networking.hostName = "github-capture-check";
+            sops.age.keyFile = "/run/keys/test-age-key";
             boot.loader.systemd-boot.enable = true;
             fileSystems."/" = {
               device = "/dev/null";
@@ -137,6 +146,13 @@ in
       timer = c.systemd.timers.github-capture;
       require = cond: message: if cond then null else message;
       errors = lib.filter (x: x != null) [
+        (require (c.sops.secrets ? "host-jobs-github-token") "host-jobs-github-token SOPS secret is missing")
+        (require (
+          c.sops.secrets ? "host-jobs-github-token"
+          && lib.hasSuffix "secrets/smortress/github-capture.yaml" (toString c.sops.secrets.host-jobs-github-token.sopsFile)
+          && c.sops.secrets.host-jobs-github-token.format == "yaml"
+          && c.sops.secrets.host-jobs-github-token.restartUnits == [ "github-capture.service" ]
+        ) "host-jobs-github-token SOPS secret configuration is wrong")
         (require (svc.serviceConfig.Type == "oneshot") "github-capture service must be oneshot")
         (require (svc.serviceConfig.User == "smores" && svc.serviceConfig.Group == "smores") "github-capture must run as the raw directory owner")
         (require (svc.serviceConfig.LoadCredential == [ "github-token:/run/secrets/host-jobs-github-token" ]) "github-capture credential is wrong")

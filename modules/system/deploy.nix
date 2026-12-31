@@ -74,6 +74,7 @@
       imports = [
         inputs.comin.nixosModules.default
         inputs.iets.nixosModules.default
+        inputs.sops-nix.nixosModules.sops
       ];
 
       options.homelab.deploy = {
@@ -92,9 +93,24 @@
           default = 60;
           description = "Seconds between comin polls of the remote.";
         };
+        sopsFile = lib.mkOption {
+          type = lib.types.nullOr lib.types.path;
+          default = null;
+          description = ''
+            Host SOPS file holding deploy-notify. Null omits the secret, for
+            hosts without sops configuration such as comin-test.
+          '';
+        };
       };
 
       config = {
+        sops.secrets = lib.mkIf (cfg.sopsFile != null) {
+          deploy-notify = {
+            sopsFile = cfg.sopsFile;
+            format = "yaml";
+          };
+        };
+
         iets.classic.enable = true;
         # comin runs as a system service without HOME; iets needs a writable
         # cache to fetch the flake inputs in its locked file.
