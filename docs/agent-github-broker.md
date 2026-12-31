@@ -396,7 +396,7 @@ git clone https://github.com/smores56/homelab-nix.git lfs-repo-2
 cd lfs-repo-2
 git switch smokes/lfs
 git lfs pull
-cmp /tmp/lfs-repo/lfs-smoke.bin lfs-smoke.bin
+[ "$(sha256sum < /tmp/lfs-repo/lfs-smoke.bin)" = "$(sha256sum < lfs-smoke.bin)" ]
 # Batch on github.com, verify on lfs.github.com, object transfer via egress
 # exact allowlisted storage host; no PAT sent to storage hosts.
 ```
@@ -405,8 +405,8 @@ If the first push fails at the proxy because a storage host is not yet
 allowlisted, the trace still shows the attempted host; add each exact host to
 `egressHostNames` (option `homelab.agents.gateway.egressHosts`), deploy, and
 rerun `git push -u origin smokes/lfs` followed by the fresh-clone pull and
-`cmp` check. After the round-trip, remove the smoke branch and LFS objects via
-PR/merge if required by cleanup.
+`sha256sum` check. After the round-trip, remove the smoke branch and LFS objects
+via PR/merge if required by cleanup.
 
 ### Ruleset and login blocking
 
