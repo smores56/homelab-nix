@@ -451,6 +451,7 @@ in
     let
       guestCfg = inputs.self.nixosConfigurations.agent-coding.config;
       hostCfg = inputs.self.nixosConfigurations.smortress.config;
+      credentialFiles = lib.attrByPath [ "microvm" "credentialFiles" ] { } guestCfg;
       ifaceFor = name:
         (builtins.head inputs.self.nixosConfigurations.${name}.config.microvm.interfaces).id;
       addressFor = name:
@@ -501,7 +502,7 @@ in
           (lib.hasInfix "IdentityFile ~/.ssh/id_ed25519_warpgate" (sshConfigText cfg))
           (lib.hasInfix "http://gateway.test:18011/coding/mcp" agents)
           (!lib.hasInfix "http://agent-gateway:18011/coding/mcp" agents)
-          (guestCfg.microvm.credentialFiles.OPENCODE_SERVER_PASSWORD == "/run/secrets/agent-coding-password")
+          (credentialFiles.OPENCODE_SERVER_PASSWORD == "/run/secrets/agent-coding-password")
           (lib.all (host: lib.hasInfix host guestCfg.networking.extraHosts) [
             "10.0.0.22 agent-gateway"
             "10.0.0.23 agent-browser"

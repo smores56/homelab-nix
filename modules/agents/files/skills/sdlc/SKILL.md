@@ -19,11 +19,11 @@ trivially obvious.
 
 ## Editing these skills
 
-The skills live in the homelab checkout under `packages/sdlc/state/skills/`
-and Home Manager deploys them from `modules/home/files/agents/skills/`. Edit a
-skill in the checkout, run the unit tests
-(`uv run --locked --all-packages pytest packages/sdlc/tests -q`), then commit
-and push. Never edit a deployed copy.
+The skills live canonically in the homelab checkout under
+`modules/agents/files/skills/<name>/SKILL.md`; Home Manager references that
+tree and the `agent-skills` flake check validates frontmatter. Edit a skill
+there, run `nix build .#all-checks`, then commit and push. Never edit a
+deployed copy.
 
 In `pr`-flow repos, never write to the personal state tree
 (`smores56/ai-sdlc-state`): run the same phases in the conversation, the human

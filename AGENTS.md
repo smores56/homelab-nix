@@ -23,18 +23,38 @@ These rules apply to everyone working in `smores56/homelab-nix`. Read
 - Services run in microVMs (microvm.nix on QEMU), not containers. Small
   trusted jobs run as sandboxed systemd services on the host.
 - Home Manager runs standalone on Linux machines, not as a NixOS module.
-- Each guest has its own nixpkgs pin so it updates independently.
+- Guests default to the shared `nixpkgs` input
+  (`guests.<name>.nixpkgs = "nixpkgs"`); override `guests.<name>.nixpkgs` per
+  guest only when an independent pin is needed.
+- Ownership seam: one feature file owns its guest declaration, credentials,
+  deferred `hostModule`, storage, backup job, network intents and Serve
+  routes. Per-concern typed options live in their consuming modules
+  (`homelab.storage`, `homelab.backups`, `homelab.guestNetwork`,
+  `homelab.tailscaleServe.routes`); add schema fields only under the rule of
+  two and keep one-off exceptions local. Hosts are feature lists plus
+  hardware and policy: no guest literals or central secret declarations.
 - One feature is one file under `modules/`; put its tests in the same file
   as flake checks. `flake.lock`, `flake.nix`, `modules/guests.nix` and the
   base system have one owner at a time.
+- Canonical agent assets live in one place: skills under
+  `modules/agents/files/skills`, OpenCode plugins under
+  `modules/agents/files/opencode/plugins`; `modules/agents/common.nix` is a
+  thin shared helper, not a guest registry.
 - Keep the `git+file://` in `default.nix`; without it Nix copies untracked
   files into the public store.
 
 ## Secrets
 
-- Secrets are SOPS-encrypted files in `secrets/`, one per service or
-  machine, with rules in `.sops.yaml`. Never commit plaintext secrets,
-  decrypted renders, or private keys, and never print a secret value.
+- Secrets live in `secrets/<host>/<service>.yaml`, with one `.sops.yaml`
+  creation rule per host directory encrypting to admin, the YubiKey recipient
+  and that host's machine recipient. `secrets/common.yaml` is top-level only
+  for the shared `smores-password-hash` (admin, YubiKey and all three machine
+  recipients).
+- The owning feature declares host-only `sops.secrets` entries and guest
+  credentials via `guests.<name>.credentials`; host files under `modules/hosts/`
+  declare no secret lists. Never commit plaintext secrets, decrypted renders,
+  or private keys, never decrypt into the repository, and never print a secret
+  value.
 - Never put a secret in the Nix store or a derivation. The repository is
   public and the store/cache must be treated as public.
 - Hosts decrypt their own secrets at activation/runtime and pass them to

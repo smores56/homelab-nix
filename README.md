@@ -27,18 +27,36 @@ gateway, inference, collectors) and the agent-access page.
 flake.nix, flake.lock    inputs; flake-parts + import-tree load modules/
 default.nix              comin entry point (see below)
 modules/                 feature-organized flake-parts modules
-  hosts/                 one file per machine
-  guests.nix             guest declarations -> microVMs, firewall, proxy
-  checks.nix             the all-checks gate
-  services/              one file per service
-  agents/                agent guests
-  system/                base, storage, backups, deploy, tailscale-serve
+  hosts/                 feature lists + hardware and fleet policy
+  guests.nix             guest template: guests.<name>, hostModule, network
+  checks.nix             the all-checks gate (including agent-skills)
+  services/              one feature file per service guest
+  agents/                per-agent features + thin common.nix + canonical
+                         files/skills and files/opencode/plugins
+  access/                Warpgate and agent-access feature
+  system/                generic storage, backups, deploy, tailscale-serve, cache
   home/                  standalone Home Manager features
 packages/                only software nixpkgs lacks
-secrets/, .sops.yaml     SOPS-encrypted secrets; common.yaml for all-host values
+secrets/<host>/<service>.yaml  SOPS-encrypted per-host feature secrets
+secrets/common.yaml      top-level only: shared smores-password-hash
+.sops.yaml               one creation rule per host directory
 docs/                    architecture notes
 .github/                 CI and Dependabot
 ```
+
+## Feature-owned wiring
+
+Each service or agent feature file owns its guest declaration
+(`guests.<name>`), its credentials (`guests.<name>.credentials`), its deferred
+`guests.<name>.hostModule` host wiring and its `secrets/<host>/<service>.yaml`.
+The guest template merges each `hostModule` and derives host firewall, NAT and
+credential wiring; the edge proxy derives from guest declarations.
+Per-concern typed options live in the consuming modules: `homelab.storage`
+(`stateDirs`/`cacheDirs`), `homelab.backups.jobs`, `homelab.guestNetwork`
+(`egress`/`mesh` intents) and `homelab.tailscaleServe.routes`. New schema
+fields are added only under the rule of two; one-off exceptions stay in the
+owning feature. Hosts are feature lists plus hardware and policy. See
+[Architecture](docs/architecture.md#feature-owned-guest-wiring).
 
 ## Evaluating and building
 
@@ -57,7 +75,10 @@ iets nix eval --raw .#nixosConfigurations.smortress.config.system.build.toplevel
 ```
 
 `iets` needs a running Nix daemon to build; use stock `nix` where none is
-available. The gate and CI details are in
+available. Guests default to the shared `nixpkgs` input
+(`guests.<name>.nixpkgs = "nixpkgs"`) with an optional per-guest
+`guests.<name>.nixpkgs` override; the gate is still `nix build .#all-checks`
+(or `iets nix build .#all-checks`). The gate and CI details are in
 [docs/architecture.md](docs/architecture.md).
 
 `default.nix` is the entry point comin uses with `repositoryType = "nix"`:
@@ -80,18 +101,18 @@ comin keeps generations in its own system profile, so rollback uses
 
 ## Secrets
 
-Secrets are SOPS-encrypted files under `secrets/`, one file per service or
-machine, plus `secrets/common.yaml` for values every host may decrypt (the
-shared `smores`/`root` password hash). Access rules live in `.sops.yaml`;
-never commit plaintext secrets or local decryption keys. Each host decrypts
-its host secrets and the common file at activation time and passes guest
-secrets as systemd credentials. Each host (`smortress`, `smoresnet`,
-`smorespro`) has its own machine age identity; host files are encrypted to
-that host's machine recipient plus the shared admin and YubiKey recipients,
-and the common file is encrypted to all three machine recipients plus admin
-and YubiKey. Secrets never go in the Nix store: treat the repository and the
-Nix store as public, because the cache can serve any path built from this
-repo.
+Secrets live under `secrets/<host>/<service>.yaml`, one SOPS-encrypted file per
+service or host feature in its host directory. `secrets/common.yaml` is the
+only top-level file and holds only the shared `smores`/`root` password hash.
+`.sops.yaml` has one creation rule per host directory encrypting to the shared
+admin and YubiKey (`yk1`) recipients plus that host's machine recipient; the
+common file is encrypted to admin, `yk1` and all three machine recipients.
+Owning feature modules declare host-only `sops.secrets` and guest credentials
+via `guests.<name>.credentials`; each host decrypts at activation/runtime and
+passes guest secrets as systemd credentials. Never commit plaintext secrets or
+local decryption keys, and never put a secret in the Nix store: treat the
+repository and the Nix store as public, because the cache can serve any path
+built from this repo.
 
 Standard SSH over the tailnet allows `smores` and `root` on all hosts, with
 `smores` as the default login; Warpgate SSH remains root-only.

@@ -131,6 +131,7 @@ in
       guestCfg = inputs.self.nixosConfigurations.github-webhook.config;
       hostCfg = inputs.self.nixosConfigurations.smortress.config;
       edgeCfg = inputs.self.nixosConfigurations.smoresnet.config;
+      credentialFiles = lib.attrByPath [ "microvm" "credentialFiles" ] { } guestCfg;
       svc = guestCfg.systemd.services.github-webhook;
       hostSecret = hostCfg.sops.secrets."github-webhook-webhook-secret" or null;
       hostSecretOk =
@@ -177,13 +178,13 @@ in
         (check (svc.unitConfig.RequiresMountsFor == [ spoolDir ]) "service RequiresMountsFor")
         (check (svc.environment.GITHUB_WEBHOOK_SPOOL == triggerDir) "service spool env")
         (check (svc.environment.GITHUB_WEBHOOK_PORT == toString port) "service port env")
-        (check (guestCfg.microvm.credentialFiles ? GITHUB_WEBHOOK_SECRET) "guest webhook credential")
+        (check (credentialFiles ? GITHUB_WEBHOOK_SECRET) "guest webhook credential")
         (check
-          (builtins.attrNames guestCfg.microvm.credentialFiles == [ "GITHUB_WEBHOOK_SECRET" ])
+          (builtins.attrNames credentialFiles == [ "GITHUB_WEBHOOK_SECRET" ])
           "guest has unexpected credentials")
         (check
-          (guestCfg.microvm.credentialFiles ? GITHUB_WEBHOOK_SECRET
-            && guestCfg.microvm.credentialFiles.GITHUB_WEBHOOK_SECRET == "/run/secrets/github-webhook-webhook-secret")
+          (credentialFiles ? GITHUB_WEBHOOK_SECRET
+            && credentialFiles.GITHUB_WEBHOOK_SECRET == "/run/secrets/github-webhook-webhook-secret")
           "guest credential path")
         (check (builtins.filter (a: !a.assertion) guestCfg.assertions == [ ]) "guest assertions")
         (check (hostCfg.users.groups.smores.gid == serviceGid) "host smores gid matches receiver gid")

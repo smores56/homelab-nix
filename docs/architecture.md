@@ -25,16 +25,17 @@ the [dendritic pattern](https://github.com/mightyiam/dendritic), each file
 describes one feature everywhere it applies and contributes to
 `flake.modules.<class>.<name>` instead of being wired into a machine file.
 
-- **One service is one file.** A file
-  such as `modules/services/immich.nix` declares its `guests.immich` options
-  (address, port, optional domain, service module) and its storage directories
-  together. `modules/guests.nix` turns each guest declaration into a
-  guest NixOS configuration, the server's firewall rule and VM entry, and
-  the edge's Caddy virtual host. Adding a service means adding its file and
-  its nixpkgs pin; removing it means deleting them.
-- **A host is a list of features plus its hardware.** Host files in
-  `modules/hosts/` compose the feature modules they need (`base`, `guests`,
-  `storage`, `backups`, and so on) plus machine specifics.
+- **One service or agent is one file.** A feature file such as
+  `modules/services/immich.nix` or `modules/agents/coding.nix` declares its
+  guest (`guests.<name>` with address, port, optional domain and service
+  module), its guest credentials (`guests.<name>.credentials`), its deferred
+  `hostModule` host wiring, and owns its `secrets/<host>/<service>.yaml` file.
+  Adding a service or agent means adding its feature file and secret file;
+  removing it means deleting them.
+- **A host is a feature list plus its hardware and fleet policy.** Host files
+  in `modules/hosts/` compose the feature modules they need (`base`, `guests`,
+  `storage`, `backups`, and so on) plus machine specifics; they carry no guest
+  address literals, storage/backup literals or `sops.secrets` declarations.
 - Shared values are typed options that any module can read; there are no
   generated config tables or metadata JSON files.
 - Tests live beside the feature as flake checks, so Nix caches unchanged
@@ -43,6 +44,48 @@ describes one feature everywhere it applies and contributes to
 The trade-off is that import-tree hides which files are loaded and
 flake-parts adds a layer to learn; in exchange, each feature stays in one
 place instead of being spread across per-machine module lists.
+
+## Feature-owned guest wiring
+
+`modules/guests.nix` defines the `guests` option schema and turns each guest
+declaration into a guest NixOS configuration, a microVM entry, and the host's
+firewall, NAT and credential wiring; the edge's Caddy feature derives its
+public virtual hosts from the same declarations. The guest feature file owns
+the declaration, its credentials and a deferred `guests.<name>.hostModule`
+NixOS module; the template merges every `hostModule` into the generated guests
+host module on hosts that include `guests`, so a feature contributes host-side
+configuration without editing a host file.
+
+Per-concern schema lives in the module that consumes it:
+
+- `homelab.storage` takes `stateDirs` and `cacheDirs` entries and renders the
+  host directories and tmpfiles rules.
+- `homelab.backups.jobs` takes feature-contributed restic jobs with `sources`
+  and optional `excludes`.
+- `homelab.guestNetwork` takes typed `egress` and `mesh` intents; the guest
+  template derives forwarding rules, NAT and Tailscale-to-guest rules from
+  guest identity.
+- `homelab.tailscaleServe.routes` declares Tailscale Serve Service routes.
+
+Schema fields are promoted only under the rule of two: an exception stays
+local to its owning feature until a second feature needs the same shape.
+Warpgate's tailnet SSH/DNS forwarding exception and NAT hook, Syncthing's DNAT
+table, and local Serve routes such as the cache route remain in their owning
+feature modules and `hostModule`s rather than becoming generic options.
+
+`modules/agents/common.nix` is a thin shared agent helper, not a guest
+registry: it provides the shared `extraHosts` entries and, through
+`agent-common-host`, the shared `/var/lib/state/agent` parent directory.
+
+## Agents and shared assets
+
+Each agent feature file under `modules/agents/` declares its own
+`guests.<agent>` entry and `hostModule`. Agent skills live canonically at
+`modules/agents/files/skills/<name>/SKILL.md`, and OpenCode plugins live under
+`modules/agents/files/opencode/plugins/<name>/`. Home Manager references the
+canonical skill tree and copies the canonical plugin tree into its config. The
+`agent-skills` flake check validates every skill's frontmatter and the required
+skill set.
 
 ## Hosts and guests
 
@@ -61,10 +104,15 @@ Services run one per microVM via [microvm.nix](https://github.com/microvm-nix/mi
 on QEMU, not in containers. Guest groups:
 
 - **Services:** Immich (server, ML, Postgres, Valkey), Navidrome, Syncthing,
-  Beszel, Calibre-Web Automated, wallpapers, and Warpgate with the
-  agent-access page.
-- **Agents:** coding, assistant, gateway, inference (owns the GPU through
-  VFIO), and outbound-only collectors.
+  Beszel, Calibre-Web Automated, wallpapers, Warpgate with the agent-access
+  page, and the GitHub push webhook receiver (`github-webhook.sammohr.dev`).
+- **Agents:** coding, assistant, gateway, browser, inference (owns the GPU
+  through VFIO), and outbound-only collectors.
+
+Guest addresses, ports, taps, firewall forwarding, NAT, source-address drops
+and Tailscale-to-guest forwarding are derived from guest declarations and
+`homelab.guestNetwork` intents; host files contain no guest address literals
+or central guest tables.
 
 QEMU is the hypervisor because it supports shared folders (virtiofs), GPU
 passthrough, and passing secrets into guests together, which Firecracker and
@@ -73,15 +121,15 @@ can have root inside their guest, with scratch space wiped on restart. Small
 trusted jobs such as restic run as sandboxed systemd services on the host
 instead of in guests. Guests restart only when their own system changes.
 
-## Per-guest nixpkgs pins
+## Shared nixpkgs input
 
-Every guest has its own nixpkgs input (for example `nixpkgs-immich` and
-`nixpkgs-navidrome`). Most repositories share one nixpkgs pin; keeping them
-separate is deliberate so one guest can update without moving the others,
-and Dependabot opens one bump pull request per pin. The cost is evaluation
-time when pins differ: each distinct pin adds roughly 0.7s with `iets` to a
-whole-host evaluation, which is acceptable in background deploys, while
-working on one guest stays fast.
+`guests.<name>.nixpkgs` defaults to `"nixpkgs"`, so every current guest
+evaluates against the flake's single nixpkgs input and `flake.nix` has no
+separate per-guest nixpkgs inputs. A guest can still override
+`guests.<name>.nixpkgs` with another flake input name if it needs an
+independent pin; `modules/guests.nix` rejects an override that names a missing
+input. Sharing one input avoids duplicate pin maintenance and per-pin
+evaluation overhead.
 
 ## Home Manager
 
@@ -134,16 +182,26 @@ network changes, deploy-rs reverts automatically if it loses contact.
 
 ## Secrets
 
-Secrets are SOPS-encrypted files under `secrets/`, using the layout from
-sops-nix's own documentation, with one encrypted file per service or
-machine plus `secrets/common.yaml` for values every host needs. `.sops.yaml`
-defines who can read which paths; each host uses its own machine age
-identity, so a host decrypts only its own secrets, the cache files it serves,
-and the common file. The common file is deliberately limited to the shared
-`smores-password-hash`, which both `smores` and `root` read; any host machine
-key can decrypt the whole common file, so host-specific secrets must stay in
-host files. Decryption happens on the host via sops-nix, and guests receive
-secrets as systemd credentials.
+Secrets live under `secrets/<host>/<service>.yaml`, one SOPS-encrypted file
+per service or host feature in that host's directory. `secrets/common.yaml`
+is the only top-level file and holds only the shared `smores-password-hash`
+read by both `smores` and `root`. `.sops.yaml` has one creation rule per host
+directory (`secrets/smortress/`, `secrets/smoresnet/`, `secrets/smorespro/`),
+each encrypting to the shared admin and YubiKey (`yk1`) recipients plus that
+host's machine age recipient; the common file is encrypted to admin, `yk1` and
+all three machine recipients. Each host decrypts with its own machine age
+identity, so it can read only its own host directory and the common file; any
+host key can decrypt the whole common file, so host-specific secrets must stay
+in host files.
+
+Owning feature modules declare host-only `sops.secrets` entries (in the module
+or its `hostModule`) and guest credentials through
+`guests.<name>.credentials`. The guest template turns each credential into a
+host `sops.secrets` entry owned by `microvm` with mode `0400` and a restart
+unit on that guest's microVM, and passes it into the guest as a systemd
+credential. Host Nix modules under `modules/hosts/` declare no secret lists.
+Decryption happens on the host at activation or runtime via sops-nix, and
+guests receive secrets as systemd credentials.
 
 No secret may ever be committed in plaintext, printed, or placed in the Nix
 store, because the repository and the store are public and the cache can
@@ -168,9 +226,12 @@ bandwidth. DNS stays in OpenTofu outside this flake.
 Phase 1 built the repository skeleton and CI; the fleet has since moved to
 NixOS from this flake (`smoresnet` cut over 2026-12-30). It includes:
 
-- flake-parts + import-tree layout, base NixOS module, guest template with
-  per-guest nixpkgs pins, and host definitions for `smortress`, `smorespro`
-  and `smoresnet`;
+- flake-parts + import-tree layout, base NixOS module, guest template with a
+  shared `nixpkgs` default and optional `guests.<name>.nixpkgs` override,
+  feature-owned guest wiring and credentials, per-service secrets under
+  `secrets/<host>/<service>.yaml`, canonical agent skills/plugins and the
+  `agent-skills` flake check, and host definitions for `smortress`,
+  `smorespro` and `smoresnet`;
 - `packages.all-checks` (the `nix build .#all-checks` gate), `default.nix`
   for comin, CI with one required `check`, Dependabot, and the SOPS layout;
 - `comin-test`, a throwaway local QEMU/KVM VM on `smorespro` built from the
@@ -191,8 +252,9 @@ The Phase 1 gate is proven on `comin-test`:
 **Phase 2 (implemented):** the existing behaviors are rebuilt as NixOS,
 Home Manager, microVM service and agent features, including host storage
 and backups, the edge proxy and recovery reader, the access stack, the
-collectors, desktop configuration and GUI apps on the laptop, per-host SOPS
-files, host secret declarations, and the Harmonia store cache.
+collectors, desktop configuration and GUI apps on the laptop, per-service
+SOPS files under host directories, feature-owned secret declarations, and the
+Harmonia store cache.
 
 **Phase 3 (current hardware/VM validation):** the server, laptop and edge
 run NixOS from this flake (`smoresnet` cut over 2026-12-30); remaining

@@ -616,6 +616,7 @@ in
       pkg = pkgs.callPackage ../../packages/assistant-automation/package.nix { };
       guestCfg = inputs.self.nixosConfigurations.agent-assistant.config;
       hostCfg = inputs.self.nixosConfigurations.smortress.config;
+      credentialFiles = lib.attrByPath [ "microvm" "credentialFiles" ] { } guestCfg;
       ifaceFor = name:
         (builtins.head inputs.self.nixosConfigurations.${name}.config.microvm.interfaces).id;
       addressFor = name:
@@ -766,7 +767,7 @@ in
           (lib.hasInfix "install -m 0444" (prepareText pkgs cfg))
           (lib.hasInfix "TODO_DIR=/srv/files/todos" (todoConfText cfg))
           (lib.hasInfix "assistant-todo.conf" (prepareText pkgs cfg))
-          (guestCfg.microvm.credentialFiles.OPENCODE_SERVER_PASSWORD == "/run/secrets/agent-assistant-password")
+          (credentialFiles.OPENCODE_SERVER_PASSWORD == "/run/secrets/agent-assistant-password")
           (lib.all (host: lib.hasInfix host guestCfg.networking.extraHosts) [
             "10.0.0.22 agent-gateway"
             "10.0.0.23 agent-browser"
