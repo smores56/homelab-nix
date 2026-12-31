@@ -46,8 +46,8 @@ recovery-kit material stay outside this public repository.
   activation packages via `system.extraDependencies`.
 - **Caddy:** admin off, reload disabled, P-384 leaves with TLS 1.2/1.3,
   virtual hosts for the apex and edge-owned names, `photos`, `calibre`,
-  `wallpapers`, `cache`, and the forward-auth `recovery` reader
-  (`modules/edge/caddy.nix`).
+  `wallpapers`, `github-webhook`, `cache`, and the forward-auth `recovery`
+  reader (`modules/edge/caddy.nix`).
 - **Recovery reader:** loopback `127.0.0.1:9898` gate and `127.0.0.1:3923`
   copyparty over the read-only R2 restic repository; it needs no server access
   and must keep working with `smortress` powered off (`modules/edge/recovery.nix`).
@@ -80,28 +80,30 @@ recovery-kit material stay outside this public repository.
 
    Verify the copy with a sorted manifest of paths/types/modes/owners and
    SHA-256 checksums; do not print key contents. Confirm the edge key
-   decrypts `secrets/smoresnet.yaml` and `secrets/common.yaml` locally before
+   decrypts `secrets/smoresnet/*.yaml` and `secrets/common.yaml` locally before
    relying on it at first boot. Quiesce Caddy/state writers where possible
    (keep `tailscaled` up for SSH), take the archive immediately before the
    wipe, and re-verify it against the live files so a late state change is
    not lost.
 
-3. **SOPS recipients and main branch:** `secrets/smoresnet.yaml` must include
-   the smoresnet machine age recipient in its SOPS metadata, and
-   `secrets/common.yaml` must include all three machine recipients plus admin
-   and YubiKey. With an admin/YubiKey, run `sops updatekeys` on any file whose
-   recipients changed, commit the re-encrypted ciphertext, and land it on
-   `main` **before** installing or booting the new edge. comin follows `main`;
-   installing a branch state before the branch lands would let comin redeploy
-   the old ciphertext and break sops-nix decryption.
+3. **SOPS recipients and main branch:** every `secrets/smoresnet/*.yaml` file
+   (`deploy.yaml`, `recovery.yaml`) must include the smoresnet machine age
+   recipient in its SOPS metadata, and `secrets/common.yaml` must include all
+   three machine recipients plus admin and YubiKey. With an admin/YubiKey, run
+   `sops updatekeys` on any file whose recipients changed, commit the
+   re-encrypted ciphertext, and land it on `main` **before** installing or
+   booting the new edge. comin follows `main`; installing a branch state
+   before the branch lands would let comin redeploy the old ciphertext and
+   break sops-nix decryption.
 4. **DNS and tailnet Services:** all expected public names (apex, `www`,
    `resume`, `keyboards`, `bootstrap`, `mta-sts`, `recovery`, `photos`,
-   `calibre`, `wallpapers`, `cache`) must resolve to the unchanged edge
-   address. The edge proxies `photos`, `calibre`, `wallpapers` and `cache`
-   to the corresponding Tailscale Services on `smortress`
-   (`*.stonecat-jazz.ts.net`); those Services and their tailnet grants must
-   exist before live verification. Existing names must not move to another
-   address.
+   `calibre`, `wallpapers`, `cache`, `github-webhook`) must resolve to the
+   unchanged edge address. The edge proxies `photos`, `calibre`, `wallpapers`,
+   `github-webhook`, and `cache` to the corresponding Tailscale Services on
+   `smortress` (`*.stonecat-jazz.ts.net`); those Services (including
+   `svc:github-webhook` and `svc:github-mirror` TCP 9418) and their tailnet
+   grants must exist before live verification. Existing names must not move to
+   another address.
 5. **Repo gate and VM rehearsal:** run the repo gate
    (`nix build .#all-checks`, or `iets nix build .#all-checks` with a Nix
    daemon) and complete the BIOS VM rehearsal below with the current edge
@@ -229,7 +231,7 @@ the emergency recovery path.
    cutting over"), including checksums and permissions. Ensure the temporary
    public SSH rule is restricted to the operator's current source address.
 2. Ensure the edge commit (including the re-encrypted
-   `secrets/smoresnet.yaml`, `secrets/common.yaml`, and the gate-green
+   `secrets/smoresnet/*.yaml`, `secrets/common.yaml`, and the gate-green
    configuration) is on `main` and that CI's required check passed. comin
    follows `main` as soon as the new system boots.
 3. **Kexec into the RAM installer.** `nixos-anywhere` 1.14.0 has no
@@ -327,7 +329,7 @@ the emergency recovery path.
 
    The helper unpacks the archive preserving modes/ownership and normalizes:
    - `/mnt/var/lib/homelab/age/keys.txt` (`0400 root:root`; parents `0711` /
-     `0700`), so sops-nix decrypts `secrets/smoresnet.yaml` and
+     `0700`), so sops-nix decrypts `secrets/smoresnet/*.yaml` and
      `secrets/common.yaml` on first boot.
    - `/mnt/etc/ssh/ssh_host_*` (`0600` private, `0644` public, root-owned), so
      the old host keys and Warpgate's known-host entry survive.
@@ -391,6 +393,9 @@ the emergency recovery path.
    - `https://mta-sts.sammohr.dev/.well-known/mta-sts.txt` returns the policy;
    - `https://photos.sammohr.dev/`, `https://calibre.sammohr.dev/` and
      `https://wallpapers.sammohr.dev/` reach their tailnet Service upstreams;
+   - `https://github-webhook.sammohr.dev/` reaches the receiver guest's
+     Tailscale Service upstream (unsigned GET returns 405; a signed `ping`
+     returns 200);
    - `https://cache.sammohr.dev/nix-cache-info` returns 200 and any path
      outside `/nix-cache-info`, `/*.narinfo`, `/nar/*` returns 404.
 5. Verify the recovery reader independently of the server:
@@ -445,6 +450,6 @@ trap - EXIT
 ```
 
 Extract the archive into a private directory to generate the manifest and
-verify the age key decrypts `secrets/smoresnet.yaml` and
+verify the age key decrypts `secrets/smoresnet/*.yaml` and
 `secrets/common.yaml`; keep the archive and extracted tree owner-only (`0700`
 directories, `0600` files) and out of git.

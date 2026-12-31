@@ -53,16 +53,16 @@ secrets) stays outside this public repository.
   runbook. `main-protection` is enabled and requires CI `check` before merge,
   because comin on the laptop follows `main`.
 - The smorespro machine age recipient is in the `smorespro` and `common`
-  creation rules in `.sops.yaml`; `secrets/smorespro.yaml` has three recipient
-  stanzas (admin, smorespro machine and YubiKey), and the shared
-  `secrets/common.yaml` has all three host machines plus admin and YubiKey.
-  Confirm both without printing values (for example count recipient stanzas
-  with `grep -c 'recipient: age1'`).
+  creation rules in `.sops.yaml`; every `secrets/smorespro/*.yaml` file
+  (currently `deploy.yaml`) has three recipient stanzas (admin, smorespro
+  machine and YubiKey), and the shared `secrets/common.yaml` has all three host
+  machines plus admin and YubiKey. Confirm without printing values (for example
+  count recipient stanzas with `grep -c 'recipient: age1'`).
 
 - Confirm the smorespro machine age identity from the 1Password SOPS entry is
   available (and copied into offline recovery media). Restore it to the new
   root at `/var/lib/homelab/age/keys.txt`, mode `0400 root:root`, before first
-  boot. A different identity will not decrypt `secrets/smorespro.yaml` or
+  boot. A different identity will not decrypt `secrets/smorespro/*.yaml` or
   `secrets/common.yaml`, and sops-nix needs this key before the `smores`
   account can receive `/run/secrets-for-users/smores-password-hash` and comin
   can page.
@@ -167,7 +167,7 @@ backup contains them before wiping:
 | --- | --- | --- |
 | `etc/NetworkManager/system-connections` | Wi-Fi and network profiles; not in home | `0600 root:root` files, directory owned by root |
 | `etc/ssh/ssh_host_*` | preserve laptop SSH identity so Warpgate's known host stays valid | private keys `0600 root:root`, public keys `0644 root:root` |
-| `var/lib/homelab/age/keys.txt` | sops-nix machine identity for `secrets/smorespro.yaml` and `secrets/common.yaml` | `0400 root:root`; `/var/lib/homelab` `0711`, `age` `0700` |
+| `var/lib/homelab/age/keys.txt` | sops-nix machine identity for `secrets/smorespro/*.yaml` and `secrets/common.yaml` | `0400 root:root`; `/var/lib/homelab` `0711`, `age` `0700` |
 | `var/lib/tailscale` | preserve the tailnet node identity and address; otherwise join fresh and update the ACL | `0700 root:root` |
 | `var/lib/state/syncthing/{config,versions}` | Syncthing device identity, pairing and version history | directory files `1000:1000`; `config`/`versions` `0750`, parent `0755` |
 | `var/lib/state/stremio` | Stremio server settings | `0750 1000:1000` |
@@ -273,12 +273,18 @@ for the carry-over restore before first boot.
    and `/mnt/var/lib/bluetooth` (`0700 root:root`). Ensure
    `/mnt/etc/NetworkManager/system-connections` files are `0600 root:root`
    and `/mnt/etc/ssh/ssh_host_*` private keys are `0600 root:root`.
-   Verify `secrets/smorespro.yaml` and `secrets/common.yaml` decrypt with the
-   staged machine identity without printing values (`sudo env
-   SOPS_AGE_KEY_FILE=/mnt/var/lib/homelab/age/keys.txt sops -d
-   secrets/smorespro.yaml >/dev/null` and the same for
-   `secrets/common.yaml`, from the checkout). Do not print the decrypted output
-   or keys.
+   Verify every `secrets/smorespro/*.yaml` file (currently `deploy.yaml`) and
+   `secrets/common.yaml` decrypts with the staged machine identity without
+   printing values, from the checkout:
+
+   ```sh
+   for f in secrets/smorespro/*.yaml secrets/common.yaml; do
+     sudo env SOPS_AGE_KEY_FILE=/mnt/var/lib/homelab/age/keys.txt \
+       sops -d "$f" >/dev/null
+   done
+   ```
+
+   Do not print the decrypted output or keys.
 6. Enroll the three YubiKeys for disk unlock before relying on them. On the
    new LUKS partition (identify it from `lsblk` on the target disk), repeat:
 

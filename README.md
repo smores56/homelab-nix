@@ -18,8 +18,14 @@ edge cutover completed 2026-12-30.
 
 Services run as one microVM per component (microvm.nix on QEMU), not
 containers: per-service guests such as Immich, Navidrome, Syncthing,
-Warpgate and Beszel, plus the personal agent stack (coding, assistant,
-gateway, inference, collectors) and the agent-access page.
+Warpgate, Beszel and the GitHub push webhook receiver
+(`github-webhook.sammohr.dev`), plus the personal agent stack (coding,
+assistant, gateway, inference, collectors) and the agent-access page. The
+configuration wires push webhooks to update the `smortress` mirror and
+mirror-only updaters to fast-forward personal checkouts on the hosts and in
+the coding guest without polling GitHub; live rollout is owner-pending (see
+[GitHub push sync and checkout
+updates](docs/architecture.md#github-push-sync-and-checkout-updates)).
 
 ## Repository layout
 

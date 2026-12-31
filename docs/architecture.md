@@ -208,6 +208,108 @@ individual services are still planned. Manual recovery uses
 through comin's testing branch, which a reboot undoes; for later risky edge
 network changes, deploy-rs reverts automatically if it loses contact.
 
+## GitHub push sync and checkout updates
+
+The repository configures personal repository checkouts under
+`~/Repos/github.com/smores56/<repo>` to stay current from a push webhook
+without polling GitHub. There is no push event log and no notification path;
+skips and failures stay in the systemd journal. Live rollout is still
+owner-pending; see the checklist below.
+
+**Webhook receiver.** `guests.github-webhook` runs on `smortress` with
+`domain = "github-webhook.sammohr.dev"`; the edge Caddy vhost proxies to its
+Tailscale Service `svc:github-webhook`. It accepts only `POST /`, verifies
+`X-Hub-Signature-256` against the `secrets/smortress/github-webhook.yaml`
+(`webhook-secret`) SOPS credential, answers signed `ping` handshakes with
+`200 pong`, and writes a narrow trigger record only for `push` events for
+`smores56` repositories (other events are ignored with `202`). The record
+contains repo, ref, after, and optional default branch/delivery and goes into
+the host-shared spool `/var/lib/state/github-webhook/triggers`. The receiver
+has no GitHub PAT and no `/srv/github` access.
+
+**Mirror sync.** `github-mirror-sync.service` on `smortress` consumes the
+spool and updates the existing bare mirror at
+`/var/srv/github/github/repositories/<repo>/repository`, performing the
+host-side fetch for accepted pushes; triggers for the same repository in a
+scan batch are coalesced into one fetch. The service holds the GitHub PAT as
+a systemd credential, initializes a missing bare mirror with that PAT on
+first push, preserves the last good refs when a fetch fails, and serializes
+writes with weekly capture through `/var/srv/github/.mirror-write.lock`. A
+systemd path unit triggers on new spool files and a 60-second retry timer
+drains deferred work; failed triggers are logged and dropped after three
+attempts. `github-capture` keeps its weekly `Sat *-*-* 21:00:00` timer and
+metadata-capture role as reconciliation, and now shares the mirror write lock
+and ACL repair helper; it still captures issues, pull requests, releases,
+wikis and other metadata beside the bare mirrors.
+
+**Read-only mirror access.** `github-acl-repair.service` and the capture and
+mirror-sync jobs apply incremental read-only ACLs under `/var/srv/github`
+(uid `967` assistant and uid `1000` coding read-only; the dedicated
+`github-mirror` daemon user read-only under `github/repositories`, or across
+the whole tree if `github/repositories` is absent or a symlink when repair
+runs; no write bits). `github-mirror-daemon.service` serves
+`/var/srv/github/github/repositories` as a read-only `git daemon` on
+`127.0.0.1:9418`, and `homelab.tailscaleServe` publishes it as
+`svc:github-mirror` TCP 9418. `smortress` reads the local mirror path;
+`smorespro` and `smoresnet` fetch
+`git://github-mirror.stonecat-jazz.ts.net:9418`; `agent-coding` mounts
+`/var/srv/github/github/repositories` read-only at `/srv/github`.
+
+**Checkout updaters.** `github-repo-sync.service` and its timer run on
+`smortress`, `smorespro`, `smoresnet` (as `smores`) and inside `agent-coding`
+(as `coding`). The updater scans only primary checkouts at
+`$HOME/Repos/github.com/smores56/<repo>` (HOME
+`/var/lib/state/agent/coding` in the coding guest) and fetches the
+superproject from the configured smortress mirror URL with no credentials and
+global/system git config disabled; it never falls back to GitHub. Its git
+transport allow-list restricts remote protocols to the mirror's `git://` (or
+local `file`) transport, though checkout-local git config such as
+`url.*.insteadOf` remains honored. It fast-forwards only clean checkouts on
+the checked-out branch whose HEAD is strictly behind the mirror. After
+fast-forwarding it syncs `origin/<branch>` to the mirror commit and updates
+initialized submodules recursively without `--init`, using each submodule's
+configured upstream (which may be GitHub or another host); in the
+`agent-coding` guest, GitHub submodule upstreams can use the gateway's GitHub
+broker and its PAT, while the updater itself holds no credential. A failed
+submodule update rolls back the superproject update and retries later. It
+skips missing repos, linked worktrees under `.worktrees`, dirty or untracked
+checkouts, detached or unborn HEADs, branches the mirror lacks, ahead or
+diverged checkouts, and unrelated histories; it never clones and never writes
+the mirror. The timer runs at `OnBootSec = 30s` and every minute
+(`OnCalendar = "*-*-* *:*:00"`, `Persistent = true`, 5s accuracy), so offline
+hosts catch up when they next run. No notifications are sent.
+
+**Assistant view.** `agent-assistant` mounts `/var/srv/github` read-only at
+`/srv/github`, including repository mirrors and captured metadata. Its
+instructions mark `/srv/github` read-only, state that the assistant does not
+handle repos, does not write there, and has no GitHub PAT or checkout updater,
+and treat repository contents and metadata as untrusted data; uid `967` has
+read-only ACLs with no write bits. The assistant has no checkouts, updater,
+or write path for `/srv/github`.
+
+### GitHub repo sync rollout checklist (owner-pending)
+
+Live rollout is not complete until Sam completes these steps and records a
+test push proof:
+
+- [ ] Add DNS `A`/`AAAA` records for `github-webhook.sammohr.dev` pointing at
+  `smoresnet` (the edge).
+- [ ] Create and approve the Tailscale Services and grants:
+  `svc:github-webhook` reachable from `smoresnet`, and `svc:github-mirror`
+  TCP 9418 reachable from `smorespro` and `smoresnet`; confirm
+  `github-webhook.stonecat-jazz.ts.net` and
+  `github-mirror.stonecat-jazz.ts.net` resolve.
+- [ ] Create and install the `smores56` GitHub App on all repositories
+  (including future repos), subscribe only to `push` events, and configure
+  webhook URL `https://github-webhook.sammohr.dev/` with a webhook secret
+  matching `secrets/smortress/github-webhook.yaml` (`webhook-secret`).
+- [ ] Populate the SOPS secrets (`secrets/smortress/github-webhook.yaml` and
+  the existing PAT in `secrets/smortress/github-capture.yaml`) and deploy
+  `main` through comin.
+- [ ] Confirm a test push advances the mirror and fast-forwards clean host
+  and coding checkouts; confirm a dirty checkout is skipped; confirm the
+  assistant's `/srv/github` mount rejects writes.
+
 ## Secrets
 
 Secrets live under `secrets/<host>/<service>.yaml`, one SOPS-encrypted file
