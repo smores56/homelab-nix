@@ -1,6 +1,8 @@
 { lib, config, inputs, ... }:
 let
   guests = config.guests;
+  estate = config.homelab.estate;
+  hostnameFor = label: if label == "@" then estate.domain else "${label}.${estate.domain}";
 
   pinFor =
     name: g:
@@ -262,16 +264,20 @@ let
     systems = guestSystems;
   };
 
-  makeProxyModule = guests: { lib, ... }: {
+  makeProxyModule = guests: hostEntries: { lib, ... }: {
     services.caddy = {
       enable = true;
       virtualHosts = lib.mapAttrs' (
-        _: g: lib.nameValuePair g.domain { extraConfig = "reverse_proxy ${g.address}:${toString g.port}"; }
-      ) (lib.filterAttrs (_: g: g.domain != null) guests);
+        label: h:
+        let
+          g = guests.${h.guest};
+        in
+        lib.nameValuePair (hostnameFor label) { extraConfig = "reverse_proxy ${g.address}:${toString g.port}"; }
+      ) (lib.filterAttrs (_: h: h.guest != null && guests ? ${h.guest}) hostEntries);
     };
   };
 
-  proxyModule = makeProxyModule guests;
+  proxyModule = makeProxyModule guests estate.hosts;
 
   # A small synthetic guest for evaluating the template without adding another
   # guest to the flake outputs.
@@ -290,7 +296,6 @@ let
     hostModule = { };
     address = "10.0.0.99";
     port = 1234;
-    domain = "test.example.com";
     nixpkgs = "nixpkgs";
     stateVersion = "26.05";
     mem = 512;
@@ -409,7 +414,6 @@ let
       secondSpec = (testGuest "test2") // {
         address = "10.0.0.98";
         port = 1235;
-        domain = null;
         hostModule = {
           homelab.tailscaleServe.routes = [
             {
@@ -431,12 +435,7 @@ let
             guests = specs;
             inherit systems;
           })
-          (makeProxyModule {
-            test = testSpec;
-            nodomain = testSpec // {
-              domain = null;
-            };
-          })
+          (makeProxyModule { test = testSpec; nodomain = testSpec; } { test = { guest = "test"; }; })
           config.flake.modules.nixos.storage
           config.flake.modules.nixos.backups
           config.flake.modules.nixos.tailscale-serve
@@ -502,9 +501,9 @@ let
       throw "guest host check failed: virtiofs share host tmpfiles"
     else if !host.services.caddy.enable then
       throw "guest host check failed: caddy disabled"
-    else if builtins.attrNames host.services.caddy.virtualHosts != [ "test.example.com" ] then
+    else if builtins.attrNames host.services.caddy.virtualHosts != [ "test.sammohr.dev" ] then
       throw "guest host check failed: caddy virtual hosts"
-    else if !(lib.hasInfix "reverse_proxy 10.0.0.99:1234" host.services.caddy.virtualHosts."test.example.com".extraConfig) then
+    else if !(lib.hasInfix "reverse_proxy 10.0.0.99:1234" host.services.caddy.virtualHosts."test.sammohr.dev".extraConfig) then
       throw "guest host check failed: caddy reverse proxy"
     else if host.boot.kernel.sysctl."net.ipv4.ip_forward" != 1 then
       throw "guest host check failed: ip_forward"
@@ -569,7 +568,9 @@ let
       };
       host = hostSystem.config;
       expectedVms = builtins.attrNames guests;
-      expectedProxy = builtins.filter (d: d != null) (map (g: g.domain) (builtins.attrValues guests));
+      expectedProxy = map hostnameFor (
+        lib.attrNames (lib.filterAttrs (_: h: h.guest != null && guests ? ${h.guest}) estate.hosts)
+      );
       missingForwardRule = builtins.filter (
         name:
         let
@@ -653,11 +654,6 @@ in
               type = lib.types.port;
               description = "TCP port the guest service listens on.";
             };
-            domain = lib.mkOption {
-              type = lib.types.nullOr lib.types.str;
-              default = null;
-              description = "Optional public hostname served by the edge proxy.";
-            };
             nixpkgs = lib.mkOption {
               type = lib.types.str;
               default = "nixpkgs";
@@ -740,7 +736,6 @@ in
     systems = [ "x86_64-linux" ];
     flake.nixosConfigurations = guestSystems;
     flake.modules.nixos.guests = guestsHostModule;
-    flake.modules.nixos.proxy = proxyModule;
 
     perSystem = { pkgs, ... }: {
       checks.guest-template = pkgs.writeText "guest-template-check" (

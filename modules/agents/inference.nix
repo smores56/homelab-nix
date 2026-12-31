@@ -254,7 +254,6 @@ in
   guests.inference = {
     address = "10.0.0.24";
     port = 8080;
-    domain = null;
     mem = 8192;
     vcpu = 4;
     user = null;

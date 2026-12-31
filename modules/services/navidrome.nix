@@ -62,12 +62,6 @@ let
     homelab.backups.jobs.music = {
       sources = [ "/raw/music" "/state/navidrome" ];
     };
-    homelab.tailscaleServe.routes = [
-      {
-        service = "svc:navidrome";
-        target = "http://10.0.0.3:4533";
-      }
-    ];
   };
 in
 {
@@ -76,6 +70,15 @@ in
     port = 4533;
     inherit hostModule;
     module = guestModule;
+  };
+
+  homelab.estate.tailscale.services.navidrome = {
+    host = "smortress";
+    routes = [
+      {
+        target = "http://10.0.0.3:4533";
+      }
+    ];
   };
 
   perSystem = { pkgs, ... }: {

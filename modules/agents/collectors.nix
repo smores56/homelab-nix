@@ -634,7 +634,6 @@ in
   guests.collectors = {
     address = "10.0.0.25";
     port = 18019;
-    domain = null;
     user = null;
     group = null;
     hostModule = {

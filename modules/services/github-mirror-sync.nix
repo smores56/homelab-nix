@@ -170,15 +170,18 @@ in
         };
       };
 
-      homelab.tailscaleServe.routes = [
-        {
-          service = "svc:github-mirror";
-          protocol = "tcp";
-          port = 9418;
-          target = "tcp://127.0.0.1:9418";
-        }
-      ];
     };
+
+  homelab.estate.tailscale.services.github_mirror = {
+    host = "smortress";
+    routes = [
+      {
+        protocol = "tcp";
+        port = 9418;
+        target = "tcp://127.0.0.1:9418";
+      }
+    ];
+  };
 
   perSystem = { pkgs, ... }:
     let

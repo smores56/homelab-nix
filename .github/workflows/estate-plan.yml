@@ -1,0 +1,238 @@
+name: estate-plan
+
+# Pre-merge read-only plan for the Terranix estate state, called from ci.yml so
+# the required `check` job depends on it. The write credentials live only in
+# the `estate` environment used by estate-apply.yml.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  plan:
+    name: estate plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    environment: estate-plan
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: guard
+        id: guard
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          echo "gh_bin=$(command -v gh)" >>"$GITHUB_OUTPUT"
+          if [[ $HEAD_REPO != "$GITHUB_REPOSITORY" || $PR_AUTHOR == "dependabot[bot]" ]]; then
+            echo "::notice::fork or Dependabot pull request; environment secrets are unavailable, so no live plan"
+            echo "run=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          base=$(git merge-base "origin/$BASE_REF" HEAD)
+          changed=$(git diff --name-only "$base" HEAD)
+
+          if ! grep -qE '^(infra/|modules/|flake\.nix$|flake\.lock$|default\.nix$)' <<<"$changed"; then
+            echo "::notice::no estate-relevant changes; the plan check passes without credentials"
+            echo "run=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ $ACTOR != "$OWNER" || $PR_AUTHOR != "$OWNER" ]]; then
+            echo "::error::estate-relevant changes require the repository owner to author and trigger the plan"
+            echo "::error::the plan environment holds live read-only credentials; do not run PR-controlled Nix with them"
+            exit 1
+          fi
+
+          echo "run=true" >>"$GITHUB_OUTPUT"
+
+      - name: check plan credentials are configured
+        id: creds
+        if: steps.guard.outputs.run == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PLAN_API_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_STATE_READONLY_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STATE_READONLY_SECRET_ACCESS_KEY }}
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_PLAN_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_PLAN_OAUTH_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          present=0
+          missing=()
+          for name in CLOUDFLARE_API_TOKEN AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY \
+            TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET; do
+            if [[ -n ${!name:-} ]]; then
+              present=$((present + 1))
+            else
+              missing+=("$name")
+            fi
+          done
+          if (( present == 0 )); then
+            echo "::notice::estate-plan environment secrets are not provisioned; skipping the live plan (see docs/estate-state.md)"
+            echo "configured=false" >>"$GITHUB_OUTPUT"
+          elif (( ${#missing[@]} > 0 )); then
+            echo "::error::estate-plan environment is partially configured; missing: ${missing[*]}"
+            exit 1
+          else
+            echo "configured=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Nix
+        if: steps.guard.outputs.run == 'true' && steps.creds.outputs.configured == 'true'
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: |
+            substituters = https://cache.nixos.org https://cache.sammohr.dev
+            trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= cache.sammohr.dev-1:T9N9F8/E+SeAX49Z4JovNaDJuFBMKDDfQUGpAhLBTrs=
+
+      - name: verify generated configuration shape before credentials
+        if: steps.guard.outputs.run == 'true' && steps.creds.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          nix build --no-link \
+            .#checks.x86_64-linux.estate-config \
+            .#checks.x86_64-linux.estate-validate
+
+      - name: prove the plan credentials cannot write
+        if: steps.guard.outputs.run == 'true' && steps.creds.outputs.configured == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PLAN_API_TOKEN }}
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_PLAN_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_PLAN_OAUTH_CLIENT_SECRET }}
+        run: |
+          set -uo pipefail
+          for name in CLOUDFLARE_API_TOKEN TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET; do
+            if [[ -z ${!name:-} ]]; then
+              echo "::error::$name is absent from the estate-plan environment"
+              exit 1
+            fi
+          done
+          fail=0
+
+          zone=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            'https://api.cloudflare.com/client/v4/zones?per_page=1' | jq -r '.result[0].id // empty')
+          if [[ -z $zone ]]; then
+            echo "::error::the plan token lists no zone"
+            exit 1
+          fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' \
+            --data '{}' "https://api.cloudflare.com/client/v4/zones/$zone/dns_records")
+          if [[ $code == 403 ]]; then
+            echo "ok: Cloudflare refuses a DNS write with 403"
+          else
+            echo "::error::a DNS write with the plan token answered $code, not 403"
+            fail=1
+          fi
+
+          read_scopes='policy_file:read devices:core:read devices:posture_attributes:read services:read'
+          token=$(curl -fsS -X POST https://api.tailscale.com/api/v2/oauth/token \
+            --data-urlencode "client_id=$TAILSCALE_OAUTH_CLIENT_ID" \
+            --data-urlencode "client_secret=$TAILSCALE_OAUTH_CLIENT_SECRET" \
+            --data grant_type=client_credentials \
+            --data-urlencode "scope=$read_scopes" | jq -r '.access_token // empty')
+          if [[ -z $token ]]; then
+            echo "::error::the plan client cannot mint a token for '$read_scopes'"
+            exit 1
+          fi
+          # Every write scope the apply client uses must be refused to the plan
+          # client; an ACL write with a read-scoped token alone would prove nothing.
+          for scope in policy_file services devices:core; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://api.tailscale.com/api/v2/oauth/token \
+              --data-urlencode "client_id=$TAILSCALE_OAUTH_CLIENT_ID" \
+              --data-urlencode "client_secret=$TAILSCALE_OAUTH_CLIENT_SECRET" \
+              --data grant_type=client_credentials \
+              --data-urlencode "scope=$scope")
+            if [[ $code == 400 || $code == 403 ]]; then
+              echo "ok: the plan client cannot mint a $scope write token ($code)"
+            else
+              echo "::error::the plan client answered $code to a $scope write scope request"
+              fail=1
+            fi
+          done
+          exit "$fail"
+
+      - name: init and plan
+        id: plan
+        if: steps.guard.outputs.run == 'true' && steps.creds.outputs.configured == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PLAN_API_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_STATE_READONLY_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STATE_READONLY_SECRET_ACCESS_KEY }}
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_PLAN_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_PLAN_OAUTH_CLIENT_SECRET }}
+          TF_VAR_tailscale_readonly: "true"
+        run: |
+          set -o pipefail
+          for name in CLOUDFLARE_API_TOKEN AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY \
+            TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET; do
+            if [[ -z ${!name:-} ]]; then
+              echo "::error::$name is absent from the estate-plan environment"
+              exit 1
+            fi
+          done
+          export AWS_DEFAULT_REGION=auto
+          export ESTATE_WORKDIR="$GITHUB_WORKSPACE/.estate"
+          status=0
+          nix run --no-write-lock-file .#estate-plan -- -input=false -lock=false -no-color \
+            -detailed-exitcode -out=tfplan -parallelism=3 2>&1 | tee plan.txt || status=$?
+          {
+            echo '## estate plan (pre-merge)'
+            echo
+            echo '```'
+            tail -n 300 plan.txt
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          case "$status" in
+            0) echo "::notice::plan is empty" ;;
+            2) echo "::notice::plan has changes; the summary and the PR comment show them" ;;
+            *) echo "::error::estate plan failed (exit $status)"; exit 1 ;;
+          esac
+
+      - name: comment the plan on the PR
+        if: steps.guard.outputs.run == 'true' && steps.creds.outputs.configured == 'true' && always() && steps.plan.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          GH_BIN: ${{ steps.guard.outputs.gh_bin }}
+          PATH: /usr/bin:/bin
+        run: |
+          set -euo pipefail
+          test -x "$GH_BIN"
+          {
+            echo '<!-- estate-plan -->'
+            echo 'estate plan against the current state:'
+            echo
+            echo '```'
+            tail -n 200 plan.txt
+            echo '```'
+            echo
+            echo '_Read the plan, not only the diff: a rename of a `for_each` key or resource label is a replacement._'
+          } >comment.md
+          id=$("$GH_BIN" api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.body | startswith("<!-- estate-plan -->")) | .id' | head -n1)
+          if [[ -n $id ]]; then
+            "$GH_BIN" api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comment.md >/dev/null
+          else
+            "$GH_BIN" api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@comment.md >/dev/null
+          fi
+
+      - name: explain the skip
+        if: steps.guard.outputs.run != 'true' || steps.creds.outputs.configured != 'true'
+        run: echo "::notice::no live plan was run (see the guard/credential check)"

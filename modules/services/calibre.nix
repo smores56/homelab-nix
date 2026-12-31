@@ -28,7 +28,6 @@
 let
   address = "10.0.0.7";
   port = 8083;
-  domain = "calibre.sammohr.dev";
 
   stateDir = "/var/lib/state/calibre";
   originalsDir = "/srv/books";
@@ -195,18 +194,12 @@ let
       sources = [ "/raw/books" "/state/calibre" ];
     };
     homelab.guestNetwork.egress = [ "calibre" ];
-    homelab.tailscaleServe.routes = [
-      {
-        service = "svc:calibre";
-        target = "http://${address}:${toString port}";
-      }
-    ];
     systemd.services."microvm@calibre".wants = [ "install-microvm-calibre.service" ];
   };
 in
 {
   guests.calibre = {
-    inherit address port domain hostModule;
+    inherit address port hostModule;
     mem = 1024;
     module = guestModule;
     credentials.admin-password = {
@@ -214,6 +207,20 @@ in
       sopsFile = ../../secrets/smortress/calibre.yaml;
       key = "calibre-admin-password";
       format = "yaml";
+    };
+  };
+
+  homelab.estate = {
+    hosts.calibre = {
+      guest = "calibre";
+    };
+    tailscale.services.calibre = {
+      host = "smortress";
+      routes = [
+        {
+          target = "http://${address}:${toString port}";
+        }
+      ];
     };
   };
 

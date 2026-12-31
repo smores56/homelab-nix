@@ -222,12 +222,6 @@ let
     homelab.backups.jobs.sdlc = {
       sources = [ "/state/sdlc" ];
     };
-    homelab.tailscaleServe.routes = [
-      {
-        service = "svc:sdlc";
-        target = "http://${address}:${toString port}";
-      }
-    ];
     systemd.services."microvm@sdlc".wants = [ "install-microvm-sdlc.service" ];
   };
 
@@ -270,6 +264,15 @@ in
       key = "beads-auth-token";
       format = "yaml";
     };
+  };
+
+  homelab.estate.tailscale.services.sdlc = {
+    host = "smortress";
+    routes = [
+      {
+        target = "http://${address}:${toString port}";
+      }
+    ];
   };
 
   flake.modules.nixos.sdlc-client = sdlcClientModule;
