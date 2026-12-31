@@ -262,10 +262,12 @@ ruleset/review requirement for `.github/workflows/**` (outside this feature).
      `Authorization: RemoteAuth <token>` and receives **no PAT injection**;
    - upload/download actions on GitHub-returned presigned storage hosts. These
      hosts are not `.github.com` names and must not receive the PAT.
-3. Live smoke observed the presigned transfer host
-   `github-cloud.s3.amazonaws.com`; it is in `egressHostNames` (option
-   `homelab.agents.gateway.egressHosts`) in `modules/agents/gateway.nix` as an
-   exact unauthenticated host. If GitHub changes the storage hostname, capture
+3. Live smoke observed the presigned transfer hosts
+   `github-cloud.s3.amazonaws.com` (upload) and
+   `github-cloud.githubusercontent.com` (download); both are in
+   `egressHostNames` (option `homelab.agents.gateway.egressHosts`) in
+   `modules/agents/gateway.nix` as exact unauthenticated hosts. If GitHub
+   changes the storage hostname, capture
    it from a failing push (for example with `GIT_TRACE=1 GIT_CURL_VERBOSE=1`,
    keeping only host/connect lines and never printing headers or signed URLs),
    add each exact hostname the same way, redeploy and rerun the LFS
