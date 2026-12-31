@@ -538,7 +538,6 @@ in
   guests.warpgate = {
     address = "10.0.0.50";
     port = 18020;
-    nixpkgs = "nixpkgs-warpgate";
     user = "warpgate";
     group = "warpgate";
     # Gateway side of the warpgate guest's tap (gatewayFor "warpgate" in

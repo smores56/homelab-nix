@@ -201,7 +201,7 @@ let
             assertion = lib.versionAtLeast config.services.immich.package.version "4.0.1";
             message = ''
               immich: nixpkgs Immich ${config.services.immich.package.version} is older than the
-              known 4.0.1 database schema; bump nixpkgs-immich before moving the live data
+              known 4.0.1 database schema; bump nixpkgs before moving the live data
             '';
           }
         ];
@@ -626,7 +626,7 @@ in
   perSystem = { pkgs, ... }: {
     checks.immich =
       let
-        host = inputs.nixpkgs-immich.lib.nixosSystem {
+        host = inputs.nixpkgs.lib.nixosSystem {
           system = "x86_64-linux";
           modules = [
             inputs.microvm.nixosModules.microvm

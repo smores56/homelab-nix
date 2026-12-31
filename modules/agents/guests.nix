@@ -21,7 +21,6 @@ in
     domain = null;
     mem = 2304;
     vcpu = 2;
-    nixpkgs = "nixpkgs-agent-coding";
     user = null;
     group = null;
     module =
@@ -56,7 +55,6 @@ in
     domain = null;
     mem = 2304;
     vcpu = 2;
-    nixpkgs = "nixpkgs-agent-assistant";
     user = null;
     group = null;
     module =
@@ -157,7 +155,6 @@ in
     address = "10.0.0.22";
     port = 18011;
     domain = null;
-    nixpkgs = "nixpkgs-agent-gateway";
     user = null;
     group = null;
     module =
@@ -178,7 +175,6 @@ in
     domain = null;
     mem = 2304;
     vcpu = 2;
-    nixpkgs = "nixpkgs-agent-browser";
     user = null;
     group = null;
     module =
@@ -194,7 +190,6 @@ in
     domain = null;
     mem = 8192;
     vcpu = 4;
-    nixpkgs = "nixpkgs-inference";
     user = null;
     group = null;
     module =
@@ -213,7 +208,6 @@ in
     address = "10.0.0.25";
     port = 18019;
     domain = null;
-    nixpkgs = "nixpkgs-collectors";
     user = null;
     group = null;
     module =

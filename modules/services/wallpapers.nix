@@ -1,6 +1,3 @@
-# Coordinator follow-up: add a `nixpkgs-wallpapers` input to flake.nix and
-# flake.lock. Until then the guest is not declared because modules/guests.nix
-# maps each guest name to inputs."nixpkgs-<name>".
 { inputs, lib, ... }:
 let
   address = "10.0.0.4";
@@ -46,7 +43,7 @@ let
 in
 {
   config = lib.mkMerge [
-    (lib.mkIf (inputs ? nixpkgs-wallpapers) {
+    {
       guests.wallpapers = {
         inherit address port;
         domain = "wallpapers.sammohr.dev";
@@ -57,7 +54,7 @@ in
         group = null;
         module = guestModule;
       };
-    })
+    }
     {
       perSystem = { pkgs, ... }: {
         checks.service-wallpapers =

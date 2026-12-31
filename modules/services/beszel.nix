@@ -1,7 +1,3 @@
-# Coordinator follow-up: add a `nixpkgs-beszel` input to flake.nix and
-# flake.lock. Until then the guest is not declared because modules/guests.nix
-# maps each guest name to inputs."nixpkgs-<name>".
-#
 # The hub is the `beszel` guest. The host-level agent monitors the server
 # itself (systemd units, SMART, filesystems), so it is exposed as the NixOS
 # feature module `beszel-agent` for the server host to compose.
@@ -97,7 +93,7 @@ let
 in
 {
   config = lib.mkMerge [
-    (lib.mkIf (inputs ? nixpkgs-beszel) {
+    {
       guests.beszel = {
         inherit address port;
         # The hub runs as root and the share is root-owned; no guest-named
@@ -106,7 +102,7 @@ in
         group = null;
         module = hubGuestModule;
       };
-    })
+    }
     {
       flake.modules.nixos.beszel-agent = agentHostModule;
 

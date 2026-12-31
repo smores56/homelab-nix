@@ -452,7 +452,7 @@ in
             };
             nixpkgs = lib.mkOption {
               type = lib.types.str;
-              default = "nixpkgs-${name}";
+              default = "nixpkgs";
               description = "Flake input name of this guest's nixpkgs pin.";
             };
             stateVersion = lib.mkOption {
