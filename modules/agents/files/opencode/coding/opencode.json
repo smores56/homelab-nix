@@ -7,6 +7,9 @@
   "experimental": {
     "home_memory": true
   },
+  "worktree": {
+    "directory": ".worktrees"
+  },
   "mcp": {
     "servers": {
       "agent-tools": {

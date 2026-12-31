@@ -10,7 +10,8 @@ case ${1:-} in
         if [ -z "${AGENT_BROWSER_CDP:-}" ]; then
             export AGENT_BROWSER_CDP=http://10.0.0.23:9222
         fi
-        exec bash -c "$2"
+        exec bash -c "if command -v wt >/dev/null 2>&1; then eval \"\$(wt config shell init bash)\"; fi
+$2"
         ;;
     *)
         shell=${SHELL:-bash}
