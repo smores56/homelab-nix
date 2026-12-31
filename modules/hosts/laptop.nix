@@ -2,7 +2,7 @@
 {
   flake.nixosConfigurations.smorespro = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
-    modules = (with config.flake.modules.nixos; [ base deploy desktop laptop-file-sync cache ]) ++ [
+    modules = (with config.flake.modules.nixos; [ base deploy desktop laptop-file-sync cache gc ]) ++ [
       {
         networking.hostName = "smorespro";
         homelab.base = {

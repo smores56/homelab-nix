@@ -52,6 +52,26 @@ let
             credential and never placed in the Nix store.
           '';
         };
+        ciPushKeys = lib.mkOption {
+          type = lib.types.listOf lib.types.singleLineStr;
+          default = [
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGTW+959woyLlvKQ6YMcoRiTf9GgxBetBCIKEMXo400W homelab-ci-cache"
+          ];
+          description = ''
+            SSH public keys authorized to connect to nix.sshServe on the cache
+            host. The matching private key is the CACHE_SSH_KEY CI secret and
+            is never committed or placed in the Nix store.
+          '';
+        };
+        ciPushPublicKey = lib.mkOption {
+          type = lib.types.str;
+          default = "cache-push.sammohr.dev-1:rSNaWpoiaOqEDJx6e4BrO7wJqw4Ua4zvNCp3sCYLUsU=";
+          description = ''
+            Nix signing key trusted by the cache host for store paths pushed
+            by CI. CI signs closures with the CACHE_PUSH_SIGNING_KEY secret
+            before copying; nix-ssh itself is not a trusted Nix user.
+          '';
+        };
       };
 
       config = lib.mkMerge [
@@ -85,6 +105,26 @@ let
               target = "http://${cfg.listenAddress}:${toString cfg.port}";
             }
           ];
+
+          # The base SSH policy only admits smores and root. Permit the
+          # nix.sshServe account inside a Match block so the central
+          # AllowUsers value stays unchanged.
+          services.openssh.extraConfig = lib.mkAfter ''
+            Match User nix-ssh
+              AllowUsers nix-ssh
+            Match All
+          '';
+
+          nix.sshServe = {
+            enable = true;
+            protocol = "ssh-ng";
+            keys = cfg.ciPushKeys;
+          };
+
+          # nix-ssh remains untrusted: CI must sign every path it imports.
+          # The daemon runs as root, so adding nix-ssh to trusted-users would
+          # make a leaked CI SSH key root-equivalent on smortress.
+          nix.settings.trusted-public-keys = lib.mkAfter [ cfg.ciPushPublicKey ];
         })
       ];
     };
@@ -119,8 +159,30 @@ in
         ) "smortress cache-signing-key must come from secrets/smortress/cache.yaml as YAML and restart harmonia")
         (require (lib.any cacheRoute server.homelab.tailscaleServe.routes)
           "smortress must advertise svc:cache to the loopback Harmonia listener")
+        (require server.nix.sshServe.enable "smortress must serve the Nix store over SSH for CI cache writes")
+        (require (server.nix.sshServe.protocol == "ssh-ng") "smortress nix.sshServe must use ssh-ng")
+        (require (!server.nix.sshServe.trusted)
+          "smortress nix.sshServe must stay untrusted; CI imports must be signed")
+        (require (!lib.elem "nix-ssh" server.nix.settings.trusted-users)
+          "smortress must not make nix-ssh a trusted Nix user")
+        (require server.nix.settings.require-sigs
+          "smortress must require signatures for imported store paths")
+        (require (lib.elem server.homelab.cache.ciPushPublicKey server.nix.settings.trusted-public-keys)
+          "smortress must trust the CI cache push signing key")
+        (require (
+          server.nix.sshServe.keys == server.homelab.cache.ciPushKeys
+          && server.homelab.cache.ciPushKeys != [ ]
+        ) "smortress nix.sshServe keys must match homelab.cache.ciPushKeys")
+        (require (lib.hasInfix "AllowUsers nix-ssh" server.services.openssh.extraConfig)
+          "smortress sshd must allow nix-ssh in a Match block")
+        (require (
+          lib.elem "*" server.nix.settings.allowed-users
+          || lib.elem "nix-ssh" server.nix.settings.allowed-users
+        ) "smortress must allow nix-ssh to connect to the Nix daemon")
         (require (!laptop.services.harmonia.cache.enable) "smorespro must not run Harmonia")
         (require (!edge.services.harmonia.cache.enable) "smoresnet must not run Harmonia")
+        (require (!laptop.nix.sshServe.enable) "smorespro must not run nix.sshServe")
+        (require (!edge.nix.sshServe.enable) "smoresnet must not run nix.sshServe")
         (require (lib.elem cacheUrl laptop.nix.settings.substituters) "smorespro must use the cache substituter")
         (require (lib.elem cacheUrl edge.nix.settings.substituters) "smoresnet must use the cache substituter")
         (require (lib.elem publicKey laptop.nix.settings.trusted-public-keys) "smorespro must trust the cache signing key")

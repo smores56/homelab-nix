@@ -14,6 +14,7 @@
       host-monitoring
       gpu-host
       cache
+      gc
       server-hardware
     ]) ++ [
       { networking.hostName = "smortress"; }
