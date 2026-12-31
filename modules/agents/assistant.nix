@@ -4,6 +4,23 @@ let
 
   commonModule = config.flake.modules.nixos.agent-common;
 
+  beadsHost = "sdlc";
+  beadsPort = 49380;
+  beadsUrl = "http://${beadsHost}:${toString beadsPort}";
+  beadsMetadataText = ''
+    {
+      "database": "beads.db",
+      "backend": "http"
+    }
+  '';
+  beadsHttpTargetText = ''
+    {
+      "url": "${beadsUrl}",
+      "api": "v0",
+      "protocol_preference": "auto"
+    }
+  '';
+
   configText =
     cfg:
     let
@@ -62,6 +79,8 @@ let
       configFile = pkgs.writeText "opencode-assistant.json" (configText cfg);
       agentsFile = pkgs.writeText "assistant-AGENTS.md" (agentsText cfg);
       todoConfFile = pkgs.writeText "assistant-todo.conf" (todoConfText cfg);
+      beadsMetadataFile = pkgs.writeText "assistant-beads-metadata.json" beadsMetadataText;
+      beadsHttpTargetFile = pkgs.writeText "assistant-beads-http-target.json" beadsHttpTargetText;
     in
     ''
       set -euo pipefail
@@ -73,6 +92,9 @@ let
       ${installDir "0700" "${cfg.stateDir}/.config/shell"}
       ${installDir "0700" "${cfg.stateDir}/.config/shell/opencode"}
       ${installDir "0700" "${cfg.stateDir}/.config/todo"}
+      ${installDir "0700" "${cfg.stateDir}/.config/beads"}
+      ${installDir "0700" "${cfg.stateDir}/.config/beads/estate"}
+      ${installDir "0700" "${cfg.stateDir}/.config/beads/estate/.beads"}
       ${installDir "0700" "${cfg.stateDir}/.local"}
       ${installDir "0700" "${cfg.stateDir}/.local/bin"}
       ${installDir "0700" "${cfg.stateDir}/.cache"}
@@ -82,6 +104,8 @@ let
       install -m 0444 -o ${cfg.user} -g ${cfg.group} ${agentsFile} "$state/.config/opencode/AGENTS.md"
       install -m 0555 -o ${cfg.user} -g ${cfg.group} ${./files/opencode/shell/opencode/bash} "$state/.config/shell/opencode/bash"
       install -m 0444 -o ${cfg.user} -g ${cfg.group} ${todoConfFile} "$state/.config/todo/config"
+      install -m 0444 -o ${cfg.user} -g ${cfg.group} ${beadsMetadataFile} "$state/.config/beads/estate/.beads/metadata.json"
+      install -m 0444 -o ${cfg.user} -g ${cfg.group} ${beadsHttpTargetFile} "$state/.config/beads/estate/.beads/http_target.json"
       rm -f -- "$state/.config/opencode/service.json"
       chown -R ${owner} "$state/.config" "$state/workspace" "$state/.local" "$state/.cache"
       chmod -R u+rwX,go-w "$state/.config" "$state/workspace" "$state/.local" "$state/.cache"
@@ -94,6 +118,8 @@ let
       credentials="''${CREDENTIALS_DIRECTORY:?CREDENTIALS_DIRECTORY is not set}"
       password="$(cat "$credentials/${cfg.passwordCredential}")"
       export OPENCODE_SERVER_PASSWORD="$password"
+      token="$(cat "$credentials/BEADS_AUTH_TOKEN")"
+      export BEADS_HTTP_TOKEN="${beadsHost}:${toString beadsPort}=$token"
       exec ${lib.getExe package} serve --hostname ${lib.escapeShellArg cfg.listenAddress} --port ${toString cfg.port}
     '';
 
@@ -143,8 +169,10 @@ let
         http_proxy = cfg.egressProxy;
       };
       noProxy = lib.concatStringsSep "," cfg.noProxy;
+      beads = pkgs.callPackage ../../packages/beads/package.nix { };
       runtimePackages = [
         cfg.package
+        beads
         pkgs.bash
         pkgs.coreutils
         pkgs.ripgrep
@@ -274,6 +302,7 @@ let
             "::1"
             "agent-gateway"
             "inference"
+            "sdlc"
           ];
           description = "Proxy bypass list for local gateway and model hosts.";
         };
@@ -348,6 +377,8 @@ let
               TERM = "xterm-256color";
               TZ = "America/New_York";
               SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+              BEADS_DIR = "${cfg.stateDir}/.config/beads/estate/.beads";
+              BEADS_HTTP_ALLOW_INSECURE = "${beadsHost}:${toString beadsPort}";
             }
             // proxyEnv
             // {
@@ -358,7 +389,10 @@ let
             User = cfg.user;
             Group = cfg.group;
             WorkingDirectory = cfg.stateDir;
-            ImportCredential = [ cfg.passwordCredential ];
+            ImportCredential = [
+              cfg.passwordCredential
+              "BEADS_AUTH_TOKEN"
+            ];
             ExecStartPre = "+${prepare}/bin/agent-assistant-prepare";
             ExecStart = "${start}/bin/opencode-assistant-start";
             Restart = "on-failure";
@@ -508,6 +542,11 @@ in
           to = "inference";
           ports = [ 8080 ];
         }
+        {
+          from = "agent-assistant";
+          to = "${beadsHost}";
+          ports = [ beadsPort ];
+        }
       ];
       homelab.tailscaleServe.routes = [
         {
@@ -520,6 +559,7 @@ in
       { ... }:
       {
         imports = [ assistantModule commonModule ];
+        networking.extraHosts = "10.0.0.9 sdlc\n";
         microvm.shares = [
           {
             proto = "virtiofs";
@@ -617,6 +657,12 @@ in
       key = "agent-assistant-password";
       format = "yaml";
     };
+    credentials.sdlc-token = {
+      credential = "BEADS_AUTH_TOKEN";
+      sopsFile = ../../secrets/smortress/sdlc.yaml;
+      key = "beads-auth-token";
+      format = "yaml";
+    };
   };
 
   flake.modules.nixos.agent-assistant = assistantModule;
@@ -638,6 +684,7 @@ in
       meshRule = from: to: ports:
         ''iifname "${ifaceFor from}" ip saddr ${addressFor from} ip daddr ${addressFor to} tcp dport { ${lib.concatMapStringsSep ", " toString ports} } accept'';
       hostSecret = hostCfg.sops.secrets."agent-assistant-password";
+      hostSdlcSecret = hostCfg.sops.secrets."agent-assistant-sdlc-token" or null;
       backupExcludes = [
         "/state/agent/local/.local/share/mise"
         "/state/agent/local/.cache"
@@ -786,12 +833,23 @@ in
           (lib.hasInfix "Immich" agents)
           (lib.hasInfix "TinyFish" agents)
           (lib.hasInfix "serve --hostname 0.0.0.0 --port 49376" start)
+          (lib.hasInfix "BEADS_AUTH_TOKEN" start)
+          (lib.hasInfix "BEADS_HTTP_TOKEN=\"${beadsHost}:${toString beadsPort}=" start)
           (assistant.systemd.services.opencode-assistant.serviceConfig.ImportCredential == [
             "OPENCODE_SERVER_PASSWORD"
+            "BEADS_AUTH_TOKEN"
           ])
           (assistant.systemd.services.opencode-assistant.environment.HTTPS_PROXY == "http://agent-gateway:18012")
+          (assistant.systemd.services.opencode-assistant.environment.BEADS_DIR == "/var/lib/state/agent/local/.config/beads/estate/.beads")
+          (assistant.systemd.services.opencode-assistant.environment.BEADS_HTTP_ALLOW_INSECURE == "${beadsHost}:${toString beadsPort}")
+          (lib.hasInfix "sdlc" assistant.systemd.services.opencode-assistant.environment.NO_PROXY)
           (lib.any (p: lib.hasPrefix "bash" (p.pname or "")) assistant.systemd.services.opencode-assistant.path)
           (lib.any (p: (p.name or "") == "todo") assistant.systemd.services.opencode-assistant.path)
+          (lib.any (p: (p.pname or "") == "beads") assistant.systemd.services.opencode-assistant.path)
+          (lib.hasInfix ".config/beads/estate/.beads/metadata.json" (prepareText pkgs cfg))
+          (lib.hasInfix ".config/beads/estate/.beads/http_target.json" (prepareText pkgs cfg))
+          (lib.hasInfix "http://sdlc:49380" beadsHttpTargetText)
+          (lib.hasInfix "\"backend\": \"http\"" beadsMetadataText)
           (lib.elem 49376 assistant.networking.firewall.allowedTCPPorts)
           (lib.elem "/var/lib/state/agent/local" assistant.systemd.services.opencode-assistant.unitConfig.RequiresMountsFor)
           (lib.elem "/srv/github" guestCfg.systemd.services.opencode-assistant.unitConfig.RequiresMountsFor)
@@ -835,11 +893,20 @@ in
           (lib.hasInfix "TODO_DIR=/srv/files/todos" (todoConfText cfg))
           (lib.hasInfix "assistant-todo.conf" (prepareText pkgs cfg))
           (credentialFiles.OPENCODE_SERVER_PASSWORD == "/run/secrets/agent-assistant-password")
+          (credentialFiles.BEADS_AUTH_TOKEN == "/run/secrets/agent-assistant-sdlc-token")
+          (hostSdlcSecret != null
+            && hostSdlcSecret.key == "beads-auth-token"
+            && hostSdlcSecret.format == "yaml"
+            && hostSdlcSecret.owner == "microvm"
+            && hostSdlcSecret.mode == "0400"
+            && hostSdlcSecret.restartUnits == [ "microvm@agent-assistant.service" ]
+            && lib.hasSuffix "secrets/smortress/sdlc.yaml" (toString hostSdlcSecret.sopsFile))
           (lib.all (host: lib.hasInfix host guestCfg.networking.extraHosts) [
             "10.0.0.22 agent-gateway"
             "10.0.0.23 agent-browser"
             "10.0.0.24 inference"
             "10.0.0.50 warpgate"
+            "10.0.0.9 sdlc"
           ])
           (map (s: {
             inherit (s) proto tag source mountPoint readOnly;
@@ -855,6 +922,7 @@ in
           (lib.all (rule: lib.hasInfix rule hostCfg.networking.firewall.extraForwardRules) [
             (meshRule "agent-assistant" "agent-gateway" [ 18011 18012 ])
             (meshRule "agent-assistant" "inference" [ 8080 ])
+            (meshRule "agent-assistant" "sdlc" [ 49380 ])
           ])
           (lib.any (r: r.service == "svc:assistant" && r.target == "http://10.0.0.21:49376") hostCfg.homelab.tailscaleServe.routes)
           (hostSecret.key == "agent-assistant-password")

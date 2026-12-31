@@ -2,7 +2,7 @@
 {
   flake.nixosConfigurations.smorespro = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
-    modules = (with config.flake.modules.nixos; [ base deploy desktop laptop-file-sync cache gc github-repo-sync ]) ++ [
+modules = (with config.flake.modules.nixos; [ base deploy desktop laptop-file-sync cache gc github-repo-sync sdlc-client ]) ++ [
       {
         networking.hostName = "smorespro";
         homelab.base = {
@@ -14,6 +14,7 @@
         };
         homelab.githubRepoSync.mirror = "git://github-mirror.stonecat-jazz.ts.net:9418";
         homelab.deploy.sopsFile = ../../secrets/smorespro/deploy.yaml;
+        homelab.sdlcClient.sopsFile = ../../secrets/smorespro/sdlc.yaml;
       }
     ];
   };

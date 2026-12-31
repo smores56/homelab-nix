@@ -9,6 +9,7 @@ let
   address = "10.0.0.9";
   port = 49380;
   endpoint = "sdlc.stonecat-jazz.ts.net";
+  meshHost = "sdlc";
   stateDir = "/var/lib/state/sdlc";
   workspaceDir = "${stateDir}/workspace";
   doltDataDir = "${stateDir}/dolt";
@@ -37,6 +38,8 @@ let
     "--allow-non-loopback"
     "--allowed-host"
     endpoint
+    "--allowed-host"
+    meshHost
   ];
 
   bootstrapConfig = ''
@@ -225,6 +228,32 @@ let
       }
     ];
   };
+
+  sdlcClientModule =
+    { config, lib, ... }:
+    let
+      cfg = config.homelab.sdlcClient;
+    in
+    {
+      imports = [ inputs.sops-nix.nixosModules.sops ];
+
+      options.homelab.sdlcClient = {
+        sopsFile = lib.mkOption {
+          type = lib.types.path;
+          description = "Host SOPS file holding the beads-auth-token key.";
+        };
+      };
+
+      config = {
+        sops.secrets.beads-auth-token = {
+          sopsFile = cfg.sopsFile;
+          format = "yaml";
+          owner = "smores";
+          group = "smores";
+          mode = "0400";
+        };
+      };
+    };
 in
 {
   guests.sdlc = {
@@ -240,6 +269,8 @@ in
       format = "yaml";
     };
   };
+
+  flake.modules.nixos.sdlc-client = sdlcClientModule;
 
   perSystem =
     { pkgs, ... }:
@@ -273,6 +304,90 @@ in
         && hostSecret.restartUnits == [ "microvm@sdlc.service" ]
         && lib.hasSuffix "secrets/smortress/sdlc.yaml" (toString hostSecret.sopsFile);
       check = ok: msg: { inherit ok msg; };
+      agentCodingCfg = inputs.self.nixosConfigurations.agent-coding.config;
+      agentAssistantCfg = inputs.self.nixosConfigurations.agent-assistant.config;
+      homeConfigs = inputs.self.homeConfigurations;
+      hostConfigs = lib.genAttrs [ "smortress" "smorespro" "smoresnet" ] (
+        name: inputs.self.nixosConfigurations.${name}.config
+      );
+      hostSecretChecks =
+        name:
+        let
+          s = hostConfigs.${name}.sops.secrets.beads-auth-token or null;
+        in
+        [
+          (check (s != null) "${name} beads-auth-token host secret")
+          (check (
+            s != null
+            && s.key == "beads-auth-token"
+            && s.format == "yaml"
+            && s.owner == "smores"
+            && s.group == "smores"
+            && s.mode == "0400"
+            && lib.hasSuffix "secrets/${name}/sdlc.yaml" (toString s.sopsFile)
+          ) "${name} beads-auth-token host secret config")
+        ];
+      homeChecks =
+        name:
+        let
+          hc = homeConfigs.${name}.config;
+          httpTarget = hc.xdg.configFile."beads/estate/.beads/http_target.json".text or "";
+          metadata = hc.xdg.configFile."beads/estate/.beads/metadata.json".text or "";
+          tokenCommand = hc.home.sessionVariables.BEADS_HTTP_TOKEN_COMMAND or "";
+        in
+        [
+          (check (lib.any (p: (p.pname or "") == "beads") hc.home.packages) "${name} HM beads package")
+          (check (hc.home.sessionVariables.BEADS_DIR or null == "${hc.xdg.configHome}/beads/estate/.beads") "${name} HM BEADS_DIR")
+          (check (lib.hasPrefix "${endpoint}=" tokenCommand) "${name} HM token command host")
+          (check (lib.hasSuffix "/bin/beads-http-token" tokenCommand) "${name} HM token command helper")
+          (check (lib.hasInfix "\"url\": \"https://${endpoint}\"" httpTarget) "${name} HM workspace endpoint")
+          (check (lib.hasInfix "\"backend\": \"http\"" metadata) "${name} HM workspace backend")
+          (check (hc.home.activation ? beadsWorkspacePermissions) "${name} HM workspace permissions")
+        ];
+      hostMeshChecks =
+        name:
+        let
+          c = hostConfigs.${name};
+          meshHas = from: to: ports:
+            lib.any (m: m.from == from && m.to == to && m.ports == ports) c.homelab.guestNetwork.mesh;
+        in
+        [
+          (check (meshHas "agent-coding" "sdlc" [ port ]) "${name} coding mesh to sdlc")
+          (check (meshHas "agent-assistant" "sdlc" [ port ]) "${name} assistant mesh to sdlc")
+        ];
+      agentChecks =
+        label: guestCfg:
+        let
+          creds = lib.attrByPath [ "microvm" "credentialFiles" ] { } guestCfg;
+          svc =
+            if label == "coding" then
+              guestCfg.systemd.services.opencode-coding
+            else
+              guestCfg.systemd.services.opencode-assistant;
+          stateDir =
+            if label == "coding" then "/var/lib/state/agent/coding" else "/var/lib/state/agent/local";
+        in
+        [
+          (check (lib.any (p: (p.pname or "") == "beads") svc.path) "${label} beads package")
+          (check (creds.BEADS_AUTH_TOKEN or null == "/run/secrets/agent-${label}-sdlc-token") "${label} token credential file")
+          (check (lib.elem "BEADS_AUTH_TOKEN" svc.serviceConfig.ImportCredential) "${label} token credential import")
+          (check (svc.environment.BEADS_DIR or null == "${stateDir}/.config/beads/estate/.beads") "${label} BEADS_DIR")
+          (check (
+            svc.environment.BEADS_HTTP_ALLOW_INSECURE or null == "${meshHost}:${toString port}"
+          ) "${label} mesh allow-insecure")
+          (check (lib.hasInfix meshHost (svc.environment.NO_PROXY or "")) "${label} no proxy bypass")
+          (check (lib.hasInfix "10.0.0.9 sdlc" guestCfg.networking.extraHosts) "${label} sdlc host entry")
+        ];
+      clientChecks = lib.concatLists (
+        [
+          (agentChecks "coding" agentCodingCfg)
+          (agentChecks "assistant" agentAssistantCfg)
+        ]
+        ++ map hostSecretChecks (builtins.attrNames hostConfigs)
+        ++ map homeChecks (builtins.attrNames homeConfigs)
+        ++ map hostMeshChecks [ "smortress" ]
+      );
+      failedClient = builtins.filter (c: !c.ok) clientChecks;
       namedChecks = [
         (check (guestCfg.networking.hostName == "sdlc") "guest hostname")
         (check (builtins.elem port guestCfg.networking.firewall.allowedTCPPorts) "guest firewall port")
@@ -303,6 +418,7 @@ in
         (check (serveSvc.serviceConfig.WorkingDirectory == workspaceDir) "serve workspace")
         (check (lib.elem "--allow-non-loopback" serveArgs) "serve non-loopback flag")
         (check (lib.elem "--allowed-host" serveArgs && lib.elem endpoint serveArgs) "serve allowed host")
+        (check (lib.elem meshHost serveArgs) "serve mesh host allowed")
         (check (lib.elem "127.0.0.1" doltArgs) "dolt service args")
       ];
       failed = builtins.filter (c: !c.ok) namedChecks;
@@ -317,5 +433,29 @@ in
           pkgs.writeText "check-service-sdlc" "ok\n"
         else
           throw "service-sdlc check failed: ${lib.concatMapStringsSep "; " (c: c.msg) failed}";
+      checks.beads-client-access =
+        if failedClient == [ ] then
+          pkgs.writeText "check-beads-client-access" "ok\n"
+        else
+          throw "beads-client-access check failed: ${lib.concatMapStringsSep "; " (c: c.msg) failedClient}";
+      checks.beads-secrets = pkgs.runCommand "check-beads-secrets" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+        python3 - <<'PY'
+        import pathlib
+        import re
+
+        paths = {
+            "smortress": "${../../secrets/smortress/sdlc.yaml}",
+            "smorespro": "${../../secrets/smorespro/sdlc.yaml}",
+            "smoresnet": "${../../secrets/smoresnet/sdlc.yaml}",
+        }
+        for host, path in paths.items():
+            text = pathlib.Path(path).read_text()
+            match = re.search(r"^beads-auth-token: (.+)$", text, re.MULTILINE)
+            assert match, f"{host}: missing beads-auth-token"
+            assert match.group(1).startswith("ENC[AES256_GCM,"), f"{host}: token is not SOPS-encrypted"
+            assert re.search(r"^sops:", text, re.MULTILINE), f"{host}: missing sops metadata"
+        PY
+        touch $out
+      '';
     };
 }

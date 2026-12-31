@@ -17,6 +17,7 @@
       cache
       gc
       server-hardware
+      sdlc-client
     ]) ++ [
       { networking.hostName = "smortress"; }
       (
@@ -47,6 +48,7 @@
           ];
 
           homelab.deploy.sopsFile = ../../secrets/smortress/deploy.yaml;
+          homelab.sdlcClient.sopsFile = ../../secrets/smortress/sdlc.yaml;
 
           homelab.base = {
             # The live server user is 1001:1001 (the laptop stays 1000:1000);
