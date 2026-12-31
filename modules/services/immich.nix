@@ -655,7 +655,6 @@ in
   guests.immich = {
     address = "10.0.0.2";
     port = 2283;
-    domain = "photos.sammohr.dev";
     mem = 4096;
     vcpu = 4;
     hostModule = {
@@ -709,12 +708,6 @@ in
         sources = [ "/raw/photos" "/raw/immich-media" "/state/immich" ];
       };
       homelab.guestNetwork.egress = [ "immich" ];
-      homelab.tailscaleServe.routes = [
-        {
-          service = "svc:immich";
-          target = "http://10.0.0.2:2283";
-        }
-      ];
     };
     module = mkImmichGuest g.port;
     credentials.db-password = {
@@ -722,6 +715,20 @@ in
       sopsFile = ../../secrets/smortress/immich.yaml;
       key = "immich-db-password";
       format = "yaml";
+    };
+  };
+
+  homelab.estate = {
+    hosts.photos = {
+      guest = "immich";
+    };
+    tailscale.services.immich = {
+      host = "smortress";
+      routes = [
+        {
+          target = "http://10.0.0.2:2283";
+        }
+      ];
     };
   };
 

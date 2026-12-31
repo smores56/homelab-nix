@@ -32,7 +32,9 @@ updates](docs/architecture.md#github-push-sync-and-checkout-updates)).
 ```
 flake.nix, flake.lock    inputs; flake-parts + import-tree load modules/
 default.nix              comin entry point (see below)
+infra/                   Terranix (Nix) modules for Cloudflare + Tailscale state
 modules/                 feature-organized flake-parts modules
+  estate.nix             homelab.estate.* options, Terranix wiring, checks
   hosts/                 feature lists + hardware and fleet policy
   guests.nix             guest template: guests.<name>, hostModule, network
   checks.nix             the all-checks gate (including agent-skills)
@@ -56,12 +58,16 @@ Each service or agent feature file owns its guest declaration
 (`guests.<name>`), its credentials (`guests.<name>.credentials`), its deferred
 `guests.<name>.hostModule` host wiring and its `secrets/<host>/<service>.yaml`.
 The guest template merges each `hostModule` and derives host firewall, NAT and
-credential wiring; the edge proxy derives from guest declarations.
+credential wiring; public edge hosts and Tailscale Services come from
+`homelab.estate`.
 Per-concern typed options live in the consuming modules: `homelab.storage`
 (`stateDirs`/`cacheDirs`), `homelab.backups.jobs`, `homelab.guestNetwork`
-(`egress`/`mesh` intents) and `homelab.tailscaleServe.routes`. New schema
-fields are added only under the rule of two; one-off exceptions stay in the
-owning feature. Hosts are feature lists plus hardware and policy. See
+(`egress`/`mesh` intents), `homelab.tailscaleServe.routes` (derived from the
+typed Service definitions) and `homelab.estate` (`hosts` and
+`tailscale.services` for public hostnames and Tailscale Services; see
+[Estate state](docs/estate-state.md)). New schema fields are added only under
+the rule of two; one-off exceptions stay in the owning feature. Hosts are
+feature lists plus hardware and policy. See
 [Architecture](docs/architecture.md#feature-owned-guest-wiring).
 
 ## Evaluating and building

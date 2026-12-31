@@ -103,12 +103,6 @@ let
     homelab.backups.jobs.beszel = {
       sources = [ "/state/beszel" ];
     };
-    homelab.tailscaleServe.routes = [
-      {
-        service = "svc:dashboard";
-        target = "http://${address}:${toString port}";
-      }
-    ];
     sops.secrets = {
       beszel-agent-key = {
         sopsFile = ../../secrets/smortress/beszel.yaml;
@@ -133,6 +127,14 @@ in
         user = null;
         group = null;
         module = hubGuestModule;
+      };
+      homelab.estate.tailscale.services.dashboard = {
+        host = "smortress";
+        routes = [
+          {
+            target = "http://${address}:${toString port}";
+          }
+        ];
       };
     }
     {

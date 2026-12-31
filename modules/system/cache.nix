@@ -91,13 +91,6 @@ let
             after = [ "sops-install-secrets.service" ];
           };
 
-          homelab.tailscaleServe.routes = [
-            {
-              service = "svc:cache";
-              target = "http://${cfg.listenAddress}:${toString cfg.port}";
-            }
-          ];
-
           # The base SSH policy only admits smores and root. Permit the
           # nix.sshServe account inside a Match block so the central
           # AllowUsers value stays unchanged.
@@ -124,6 +117,15 @@ let
 in
 {
   flake.modules.nixos.cache = cacheModule;
+
+  homelab.estate.tailscale.services.cache = {
+    host = "smortress";
+    routes = [
+      {
+        target = "http://127.0.0.1:5000";
+      }
+    ];
+  };
 
   perSystem = { pkgs, ... }:
     let

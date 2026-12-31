@@ -191,7 +191,6 @@ in
   guests.agent-browser = {
     address = "10.0.0.23";
     port = 9222;
-    domain = null;
     mem = 2304;
     vcpu = 2;
     user = null;

@@ -13,8 +13,10 @@ let
   edge = edgeSystem.config;
   host = inputs.self.nixosConfigurations.smoresnet.config;
   site = edgeSystem.pkgs.callPackage ../../packages/edge-site/package.nix { };
-  guestDomains = map (g: g.domain) (
-    lib.filter (g: g.domain != null) (lib.attrValues config.guests)
+  estate = config.homelab.estate;
+  hostnameFor = label: if label == "@" then estate.domain else "${label}.${estate.domain}";
+  guestDomains = map hostnameFor (
+    lib.attrNames (lib.filterAttrs (_: h: h.guest != null) estate.hosts)
   );
 in
 {

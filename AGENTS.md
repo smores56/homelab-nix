@@ -30,9 +30,10 @@ These rules apply to everyone working in `smores56/homelab-nix`. Read
   deferred `hostModule`, storage, backup job, network intents and Serve
   routes. Per-concern typed options live in their consuming modules
   (`homelab.storage`, `homelab.backups`, `homelab.guestNetwork`,
-  `homelab.tailscaleServe.routes`); add schema fields only under the rule of
-  two and keep one-off exceptions local. Hosts are feature lists plus
-  hardware and policy: no guest literals or central secret declarations.
+  `homelab.tailscaleServe.routes`, and `homelab.estate` for public hostnames
+  and Tailscale Services consumed by Terranix); add schema fields only under
+  the rule of two and keep one-off exceptions local. Hosts are feature lists
+  plus hardware and policy: no guest literals or central secret declarations.
 - One feature is one file under `modules/`; put its tests in the same file
   as flake checks. `flake.lock`, `flake.nix`, `modules/guests.nix` and the
   base system have one owner at a time.

@@ -630,7 +630,6 @@ in
   guests.agent-gateway = {
     address = "10.0.0.22";
     port = 18011;
-    domain = null;
     user = null;
     group = null;
     hostModule = {

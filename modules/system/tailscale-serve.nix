@@ -1,4 +1,21 @@
-{ ... }:
+{ config, lib, ... }:
+let
+  estate = config.homelab.estate;
+  serviceName = label: "svc:" + lib.replaceStrings [ "_" ] [ "-" ] label;
+  routesForHost =
+    host:
+    lib.concatLists (
+      lib.mapAttrsToList (
+        label: service:
+        lib.optionals (service.host == host) (
+          map (route: {
+            inherit (route) protocol port target;
+            service = serviceName label;
+          }) service.routes
+        )
+      ) estate.tailscale.services
+    );
+in
 {
   flake.modules.nixos.tailscale-serve =
     { config, lib, pkgs, ... }:
@@ -122,28 +139,33 @@
             }
           );
           default = [ ];
-          description = "Tailscale Serve Services advertised by this host.";
+          description = "Tailscale Serve Services advertised by this host (derived from homelab.estate.tailscale.services).";
         };
       };
 
-      config = lib.mkIf (cfg.enable && cfg.routes != [ ]) {
-        systemd.services.tailscale-serve = {
-          description = "Declare Tailscale Serve routes for homelab services";
-          wants = [ "network-online.target" ];
-          after = [
-            "network-online.target"
-            "tailscaled.service"
-          ];
-          requires = [ "tailscaled.service" ];
-          wantedBy = [ "multi-user.target" ];
-          serviceConfig = {
-            Type = "oneshot";
-            RemainAfterExit = true;
-            ExecStart = "${script}/bin/tailscale-serve";
-            TimeoutStartSec = 120;
-            PrivateTmp = true;
+      config = lib.mkMerge [
+        {
+          homelab.tailscaleServe.routes = routesForHost config.networking.hostName;
+        }
+        (lib.mkIf (cfg.enable && cfg.routes != [ ]) {
+          systemd.services.tailscale-serve = {
+            description = "Declare Tailscale Serve routes for homelab services";
+            wants = [ "network-online.target" ];
+            after = [
+              "network-online.target"
+              "tailscaled.service"
+            ];
+            requires = [ "tailscaled.service" ];
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = "${script}/bin/tailscale-serve";
+              TimeoutStartSec = 120;
+              PrivateTmp = true;
+            };
           };
-        };
-      };
+        })
+      ];
     };
 }

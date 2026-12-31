@@ -495,7 +495,6 @@ in
   guests.agent-coding = {
     address = "10.0.0.20";
     port = 49374;
-    domain = null;
     mem = 2304;
     vcpu = 2;
     user = null;
@@ -549,12 +548,6 @@ in
           ports = [ beadsPort ];
         }
       ];
-      homelab.tailscaleServe.routes = [
-        {
-          service = "svc:agent";
-          target = "http://10.0.0.20:49374";
-        }
-      ];
     };
     module =
       { ... }:
@@ -596,6 +589,15 @@ in
       key = "beads-auth-token";
       format = "yaml";
     };
+  };
+
+  homelab.estate.tailscale.services.agent = {
+    host = "smortress";
+    routes = [
+      {
+        target = "http://10.0.0.20:49374";
+      }
+    ];
   };
 
   flake.modules.nixos.agent-coding = codingModule;

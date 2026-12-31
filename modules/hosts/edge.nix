@@ -1,10 +1,16 @@
 { lib, config, inputs, ... }:
 let
+  estate = config.homelab.estate;
+  hostnameFor = label: if label == "@" then estate.domain else "${label}.${estate.domain}";
   # Public guest domains answer on their Tailscale Services on smortress,
-  # never on the server's own name/443.
+  # never on the server's own name/443. The Service name for a guest is its
+  # label with underscores replaced by hyphens.
+  serviceName = label: lib.replaceStrings [ "_" ] [ "-" ] label;
   guestUpstreams = lib.mapAttrs' (
-    name: g: lib.nameValuePair g.domain "https://${name}.stonecat-jazz.ts.net"
-  ) (lib.filterAttrs (_: g: g.domain != null) config.guests);
+    label: h:
+    lib.nameValuePair (hostnameFor label)
+      "https://${serviceName h.guest}.${estate.tailnet}.ts.net"
+  ) (lib.filterAttrs (_: h: h.guest != null) estate.hosts);
 in
 {
   flake.nixosConfigurations.smoresnet = inputs.nixpkgs.lib.nixosSystem {
@@ -31,13 +37,13 @@ modules = (with config.flake.modules.nixos; [ base deploy edge cache gc github-r
         # The cache Service is the Harmonia backend on smortress (phase 6
         # DNS/ACL step).
         homelab.edge.caddy = {
-          cacheUpstream = "https://cache.stonecat-jazz.ts.net";
+          cacheUpstream = "https://cache.${estate.tailnet}.ts.net";
           inherit guestUpstreams;
         };
-        homelab.githubRepoSync.mirror = "git://github-mirror.stonecat-jazz.ts.net:9418";
+        homelab.githubRepoSync.mirror = "git://github-mirror.${estate.tailnet}.ts.net:9418";
         homelab.deploy.sopsFile = ../../secrets/smoresnet/deploy.yaml;
         homelab.sdlcClient.sopsFile = ../../secrets/smoresnet/sdlc.yaml;
-        homelab.edge.recovery.repository = "s3:https://385f7d47e2e8438fbda5d6f76d760434.r2.cloudflarestorage.com/homelab-restic/smortress";
+        homelab.edge.recovery.repository = "s3:https://${estate.accountId}.r2.cloudflarestorage.com/homelab-restic/smortress";
       }
     ];
   };

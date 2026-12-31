@@ -535,6 +535,30 @@ in
 {
   flake.modules.nixos.access = accessModule;
 
+  homelab.estate.tailscale.services = {
+    root_access = {
+      host = "smortress";
+      routes = [
+        {
+          target = "http://10.0.0.50:8091";
+        }
+      ];
+    };
+    access = {
+      host = "smortress";
+      routes = [
+        {
+          target = "https+insecure://10.0.0.50:18020";
+        }
+        {
+          protocol = "tcp";
+          port = 2222;
+          target = "tcp://10.0.0.50:2222";
+        }
+      ];
+    };
+  };
+
   guests.warpgate = {
     address = "10.0.0.50";
     port = 18020;
@@ -560,23 +584,6 @@ in
             mode = "0750";
             user = "1000";
             group = "1000";
-          }
-        ];
-
-        homelab.tailscaleServe.routes = [
-          {
-            service = "svc:root-access";
-            target = "http://10.0.0.50:8091";
-          }
-          {
-            service = "svc:access";
-            target = "https+insecure://10.0.0.50:18020";
-          }
-          {
-            service = "svc:access";
-            protocol = "tcp";
-            port = 2222;
-            target = "tcp://10.0.0.50:2222";
           }
         ];
 

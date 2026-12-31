@@ -1,25 +1,21 @@
 { config, lib, ... }:
 let
   guests = config.guests;
+  estate = config.homelab.estate;
+  hostnameFor = label: if label == "@" then estate.domain else "${label}.${estate.domain}";
+  guestHosts = lib.filterAttrs (_: h: h.guest != null) estate.hosts;
 
   edgeCaddy =
     { config, lib, pkgs, ... }:
     let
       cfg = config.homelab.edge.caddy;
       site = pkgs.callPackage ../../packages/edge-site/package.nix { };
-      apex = cfg.domain;
-      cacheHost = "cache.${apex}";
-      recoveryHost = "recovery.${apex}";
-      staticHosts = [
-        apex
-        "www.${apex}"
-        "resume.${apex}"
-        "keyboards.${apex}"
-        "bootstrap.${apex}"
-        "mta-sts.${apex}"
-        recoveryHost
-        cacheHost
-      ];
+      apex = estate.domain;
+      cacheHost = hostnameFor "cache";
+      recoveryHost = hostnameFor "recovery";
+      staticHosts = map hostnameFor (
+        lib.attrNames (lib.filterAttrs (_: h: h.guest == null) estate.hosts)
+      );
       tls = ''
         tls {
           key_type p384
@@ -33,30 +29,27 @@ let
         logFormat = null;
         extraConfig = tls + extra;
       };
-      guestUpstream = g: cfg.guestUpstreams.${g.domain} or "${g.address}:${toString g.port}";
+      guestUpstream = hostname: g: cfg.guestUpstreams.${hostname} or "${g.address}:${toString g.port}";
       guestVhosts = lib.mapAttrs' (
-        _: g:
-        lib.nameValuePair g.domain (vhost ''
+        label: h:
+        let
+          hostname = hostnameFor label;
+          g = guests.${h.guest};
+        in
+        lib.nameValuePair hostname (vhost ''
           encode zstd gzip
           # Caddy rewrites Host to the upstream name for HTTPS upstreams, and
           # Tailscale Serve copies Host into X-Forwarded-Host; preserve the
           # public Host so guest apps see the browser's origin.
-          reverse_proxy ${guestUpstream g} {
+          reverse_proxy ${guestUpstream hostname g} {
             header_up Host {host}
           }
         '')
-      ) (lib.filterAttrs (_: g: g.domain != null) guests);
-      guestDomains = map (g: g.domain) (
-        lib.filter (g: g.domain != null) (lib.attrValues guests)
-      );
+      ) guestHosts;
+      guestDomains = map hostnameFor (lib.attrNames guestHosts);
     in
     {
       options.homelab.edge.caddy = {
-        domain = lib.mkOption {
-          type = lib.types.str;
-          default = "sammohr.dev";
-          description = "Public base domain for the edge's owned sites and redirects.";
-        };
         acmeEmail = lib.mkOption {
           type = lib.types.str;
           default = "sam@sammohr.dev";
@@ -86,10 +79,9 @@ let
             type = lib.types.bool;
             default = true;
             description = ''
-              Generate public Caddy virtual hosts for guests whose metadata has
-              a domain. Disable this if the host composes the generic
-              flake.modules.nixos.proxy module instead, to avoid duplicate
-              Caddy definitions for the same domain.
+              Generate public Caddy virtual hosts for homelab.estate.hosts entries
+              with a guest. Disable this only when another module provides the
+              same guest virtual hosts.
             '';
           };
         };
@@ -220,10 +212,16 @@ let
               message = "edge-caddy: a guest domain collides with an edge-owned static site name.";
             }
             {
-              assertion = lib.all (domain: config.services.caddy.virtualHosts ? ${domain}) (
-                map (g: g.domain) (lib.filter (g: g.domain != null) (lib.attrValues guests))
-              );
-              message = "edge-caddy: every guest with a domain needs a Caddy virtual host (enable guestProxy or compose flake.modules.nixos.proxy).";
+              assertion = lib.all (
+                label:
+                let
+                  hostname = hostnameFor label;
+                  h = estate.hosts.${label};
+                in
+                config.services.caddy.virtualHosts ? ${hostname}
+                && (h.guest == null || guests ? ${h.guest})
+              ) (lib.attrNames estate.hosts);
+              message = "edge-caddy: every homelab.estate host needs a Caddy virtual host and, when guest-backed, a declared guest.";
             }
             {
               assertion = !config.services.caddy.openFirewall;
@@ -244,7 +242,7 @@ let
             '')
           ];
         }
-        (lib.mkIf (cfg.guestProxy.enable && guests != { }) {
+        (lib.mkIf (cfg.guestProxy.enable && guestHosts != { }) {
           services.caddy.virtualHosts = guestVhosts;
         })
       ];
@@ -252,6 +250,17 @@ let
 in
 {
   flake.modules.nixos.edge-caddy = edgeCaddy;
+
+  homelab.estate.hosts = {
+    "@" = { };
+    www = { };
+    resume = { };
+    keyboards = { };
+    bootstrap = { };
+    "mta-sts" = { };
+    recovery = { };
+    cache = { };
+  };
 
   perSystem = { pkgs, ... }: {
     packages.edge-site = pkgs.callPackage ../../packages/edge-site/package.nix { };

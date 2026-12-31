@@ -5,11 +5,10 @@
 # accepts only push events for smores56 repositories, and writes narrow trigger
 # records into the host-shared spool. It never gets the GitHub PAT or access to
 # /srv/github; the host mirror job consumes the spool with the PAT.
-{ inputs, lib, ... }:
+{ config, inputs, lib, ... }:
 let
   address = "10.0.0.8";
   port = 18021;
-  domain = "github-webhook.sammohr.dev";
   spoolDir = "/var/lib/state/github-webhook";
   triggerDir = "${spoolDir}/triggers";
   serviceUser = "github-webhook";
@@ -103,17 +102,11 @@ let
         group = "smores";
       }
     ];
-    homelab.tailscaleServe.routes = [
-      {
-        service = "svc:github-webhook";
-        target = "http://${address}:${toString port}";
-      }
-    ];
   };
 in
 {
   guests.github-webhook = {
-    inherit address port domain hostModule;
+    inherit address port hostModule;
     uid = serviceUid;
     gid = serviceGid;
     module = guestModule;
@@ -122,6 +115,20 @@ in
       sopsFile = ../../secrets/smortress/github-webhook.yaml;
       key = "webhook-secret";
       format = "yaml";
+    };
+  };
+
+  homelab.estate = {
+    hosts.github-webhook = {
+      guest = "github-webhook";
+    };
+    tailscale.services.github_webhook = {
+      host = "smortress";
+      routes = [
+        {
+          target = "http://${address}:${toString port}";
+        }
+      ];
     };
   };
 
@@ -142,7 +149,9 @@ in
         && hostSecret.mode == "0400"
         && hostSecret.restartUnits == [ "microvm@github-webhook.service" ]
         && lib.hasSuffix "secrets/smortress/github-webhook.yaml" (toString hostSecret.sopsFile);
-      edgeDomain = edgeCfg.services.caddy.virtualHosts.${domain} or null;
+      edgeDomain =
+        edgeCfg.services.caddy.virtualHosts.${"github-webhook.${config.homelab.estate.domain}"}
+          or null;
       edgeVhostOk =
         edgeDomain != null
         && lib.hasInfix "reverse_proxy https://github-webhook.stonecat-jazz.ts.net" edgeDomain.extraConfig

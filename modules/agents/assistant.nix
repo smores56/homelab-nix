@@ -494,7 +494,6 @@ in
   guests.agent-assistant = {
     address = "10.0.0.21";
     port = 49376;
-    domain = null;
     mem = 2304;
     vcpu = 2;
     user = null;
@@ -547,12 +546,6 @@ in
           from = "agent-assistant";
           to = "${beadsHost}";
           ports = [ beadsPort ];
-        }
-      ];
-      homelab.tailscaleServe.routes = [
-        {
-          service = "svc:assistant";
-          target = "http://10.0.0.21:49376";
         }
       ];
     };
@@ -664,6 +657,15 @@ in
       key = "beads-auth-token";
       format = "yaml";
     };
+  };
+
+  homelab.estate.tailscale.services.assistant = {
+    host = "smortress";
+    routes = [
+      {
+        target = "http://10.0.0.21:49376";
+      }
+    ];
   };
 
   flake.modules.nixos.agent-assistant = assistantModule;

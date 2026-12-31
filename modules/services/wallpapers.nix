@@ -45,12 +45,6 @@ let
     homelab.backups.jobs.wallpapers = {
       sources = [ "/raw/wallpapers" ];
     };
-    homelab.tailscaleServe.routes = [
-      {
-        service = "svc:wallpapers";
-        target = "http://10.0.0.4:8485";
-      }
-    ];
   };
 in
 {
@@ -58,13 +52,25 @@ in
     {
       guests.wallpapers = {
         inherit address port hostModule;
-        domain = "wallpapers.sammohr.dev";
         # The share is owned by uid/gid 1001 (smores on the server) and Caddy
         # itself is pinned to that id; no separate guest-named account is
         # needed.
         user = null;
         group = null;
         module = guestModule;
+      };
+      homelab.estate = {
+        hosts.wallpapers = {
+          guest = "wallpapers";
+        };
+        tailscale.services.wallpapers = {
+          host = "smortress";
+          routes = [
+            {
+              target = "http://10.0.0.4:8485";
+            }
+          ];
+        };
       };
     }
     {

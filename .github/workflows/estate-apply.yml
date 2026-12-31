@@ -1,0 +1,152 @@
+name: estate-apply
+
+# Merge is the approval: a merge to main plans and applies the estate state.
+# The pre-merge plan is estate-plan.yml; the write credentials live only in this
+# workflow's `estate` environment, restricted to main.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - "modules/**"
+      - "flake.nix"
+      - "flake.lock"
+      - ".github/workflows/estate-apply.yml"
+  workflow_dispatch:
+    inputs:
+      plan_only:
+        description: "Plan only; do not apply."
+        type: boolean
+        default: false
+
+permissions: read-all
+
+concurrency:
+  group: estate
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: plan and apply (estate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: estate
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: refuse runs that are not the owner
+        env:
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          if [[ $ACTOR != "$OWNER" ]]; then
+            echo "::error::refusing to plan or apply: actor '$ACTOR' is not owner '$OWNER'"
+            exit 1
+          fi
+
+      - name: check apply credentials are configured
+        id: creds
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_STATE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STATE_SECRET_ACCESS_KEY }}
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          present=0
+          missing=()
+          for name in CLOUDFLARE_API_TOKEN AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY \
+            TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET; do
+            if [[ -n ${!name:-} ]]; then
+              present=$((present + 1))
+            else
+              missing+=("$name")
+            fi
+          done
+          if (( present == 0 )); then
+            echo "::notice::estate environment secrets are not provisioned; skipping the live plan/apply (see docs/estate-state.md)"
+            echo "configured=false" >>"$GITHUB_OUTPUT"
+          elif (( ${#missing[@]} > 0 )); then
+            echo "::error::estate environment is partially configured; missing: ${missing[*]}"
+            exit 1
+          else
+            echo "configured=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Nix
+        if: steps.creds.outputs.configured == 'true'
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: |
+            substituters = https://cache.nixos.org https://cache.sammohr.dev
+            trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= cache.sammohr.dev-1:T9N9F8/E+SeAX49Z4JovNaDJuFBMKDDfQUGpAhLBTrs=
+
+      - name: verify generated configuration shape before credentials
+        if: steps.creds.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          nix build --no-link \
+            .#checks.x86_64-linux.estate-config \
+            .#checks.x86_64-linux.estate-validate
+
+      - name: plan
+        id: plan
+        if: steps.creds.outputs.configured == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_STATE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STATE_SECRET_ACCESS_KEY }}
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+        run: |
+          set -o pipefail
+          for name in CLOUDFLARE_API_TOKEN AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY \
+            TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET; do
+            if [[ -z ${!name:-} ]]; then
+              echo "::error::$name is absent from the estate environment"
+              exit 1
+            fi
+          done
+          export AWS_DEFAULT_REGION=auto
+          export ESTATE_WORKDIR="$GITHUB_WORKSPACE/.estate"
+          status=0
+          nix run --no-write-lock-file .#estate-plan -- -input=false -lock=false -no-color \
+            -detailed-exitcode -out=tfplan -parallelism=3 2>&1 | tee plan.txt || status=$?
+          {
+            echo '## estate plan'
+            echo
+            echo '```'
+            tail -n 200 plan.txt
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          case "$status" in
+            0) echo "changes=false" >>"$GITHUB_OUTPUT"; echo "::notice::plan is empty" ;;
+            2) echo "changes=true" >>"$GITHUB_OUTPUT"; echo "::notice::plan has changes" ;;
+            *) echo "::error::estate plan failed (exit $status)"; exit 1 ;;
+          esac
+
+      - name: apply (saved plan from this run)
+        if: steps.creds.outputs.configured == 'true' && steps.plan.outputs.changes == 'true' && (github.event_name != 'workflow_dispatch' || inputs.plan_only != true)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_STATE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STATE_SECRET_ACCESS_KEY }}
+          TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}
+        run: |
+          export AWS_DEFAULT_REGION=auto
+          export ESTATE_WORKDIR="$GITHUB_WORKSPACE/.estate"
+          nix run --no-write-lock-file .#estate-apply -- -input=false -no-color tfplan
+
+      - name: explain a skipped apply
+        if: steps.creds.outputs.configured == 'true' && steps.plan.outputs.changes == 'true' && github.event_name == 'workflow_dispatch' && inputs.plan_only == true
+        run: echo "::notice::plan_only was set; nothing was applied"
+
+      - name: explain an unconfigured apply
+        if: steps.creds.outputs.configured == 'false'
+        run: echo "::notice::estate environment credentials are not provisioned; nothing was planned or applied"

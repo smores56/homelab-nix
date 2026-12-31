@@ -27,11 +27,12 @@ describes one feature everywhere it applies and contributes to
 
 - **One service or agent is one file.** A feature file such as
   `modules/services/immich.nix` or `modules/agents/coding.nix` declares its
-  guest (`guests.<name>` with address, port, optional domain and service
-  module), its guest credentials (`guests.<name>.credentials`), its deferred
-  `hostModule` host wiring, and owns its `secrets/<host>/<service>.yaml` file.
-  Adding a service or agent means adding its feature file and secret file;
-  removing it means deleting them.
+  guest (`guests.<name>` with address, port and service module), its public
+  hostname and Tailscale Service under `homelab.estate`, its guest credentials
+  (`guests.<name>.credentials`), its deferred `hostModule` host wiring, and
+  owns its `secrets/<host>/<service>.yaml` file. Adding a service or agent
+  means adding its feature file and secret file; removing it means deleting
+  them.
 - **A host is a feature list plus its hardware and fleet policy.** Host files
   in `modules/hosts/` compose the feature modules they need (`base`, `guests`,
   `storage`, `backups`, and so on) plus machine specifics; they carry no guest
@@ -50,11 +51,12 @@ place instead of being spread across per-machine module lists.
 `modules/guests.nix` defines the `guests` option schema and turns each guest
 declaration into a guest NixOS configuration, a microVM entry, and the host's
 firewall, NAT and credential wiring; the edge's Caddy feature derives its
-public virtual hosts from the same declarations. The guest feature file owns
-the declaration, its credentials and a deferred `guests.<name>.hostModule`
-NixOS module; the template merges every `hostModule` into the generated guests
-host module on hosts that include `guests`, so a feature contributes host-side
-configuration without editing a host file.
+public virtual hosts and Tailscale Service upstreams from `homelab.estate`
+hosts and guest declarations. The guest feature file owns the declaration,
+its credentials and a deferred `guests.<name>.hostModule` NixOS module; the
+template merges every `hostModule` into the generated guests host module on
+hosts that include `guests`, so a feature contributes host-side configuration
+without editing a host file.
 
 Per-concern schema lives in the module that consumes it:
 
@@ -65,13 +67,19 @@ Per-concern schema lives in the module that consumes it:
 - `homelab.guestNetwork` takes typed `egress` and `mesh` intents; the guest
   template derives forwarding rules, NAT and Tailscale-to-guest rules from
   guest identity.
-- `homelab.tailscaleServe.routes` declares Tailscale Serve Service routes.
+- `homelab.tailscaleServe.routes` is the NixOS host's rendered Serve routes;
+  feature modules declare the underlying Services once under
+  `homelab.estate.tailscale.services` and the module derives each host's
+  routes from them (see [Estate state](estate-state.md)).
+- `homelab.estate` owns public hostnames (`hosts.<label>.guest` for the edge
+  Caddy vhost/upstream) and Tailscale Services; Terranix renders Cloudflare
+  records and Tailscale Service/policy resources from the same values.
 
 Schema fields are promoted only under the rule of two: an exception stays
 local to its owning feature until a second feature needs the same shape.
-Warpgate's tailnet SSH/DNS forwarding exception and NAT hook, Syncthing's DNAT
-table, and local Serve routes such as the cache route remain in their owning
-feature modules and `hostModule`s rather than becoming generic options.
+Warpgate's tailnet DNS forwarding exception and NAT hook and Syncthing's DNAT
+table remain in their owning feature modules and `hostModule`s rather than
+becoming generic options.
 
 `modules/agents/common.nix` is a thin shared agent helper, not a guest
 registry: it provides the shared `extraHosts` entries and, through
@@ -267,8 +275,8 @@ skips and failures stay in the systemd journal. Live rollout is still
 owner-pending; see the checklist below.
 
 **Webhook receiver.** `guests.github-webhook` runs on `smortress` with
-`domain = "github-webhook.sammohr.dev"`; the edge Caddy vhost proxies to its
-Tailscale Service `svc:github-webhook`. It accepts only `POST /`, verifies
+`homelab.estate.hosts.github-webhook = { guest = "github-webhook"; }`; the
+edge Caddy vhost proxies to its Tailscale Service `svc:github-webhook`. It accepts only `POST /`, verifies
 `X-Hub-Signature-256` against the `secrets/smortress/github-webhook.yaml`
 (`webhook-secret`) SOPS credential, answers signed `ping` handshakes with
 `200 pong`, and writes a narrow trigger record only for `push` events for
@@ -342,13 +350,12 @@ or write path for `/srv/github`.
 Live rollout is not complete until Sam completes these steps and records a
 test push proof:
 
-- [ ] Add DNS `A`/`AAAA` records for `github-webhook.sammohr.dev` pointing at
-  `smoresnet` (the edge).
-- [ ] Create and approve the Tailscale Services and grants:
-  `svc:github-webhook` reachable from `smoresnet`, and `svc:github-mirror`
-  TCP 9418 reachable from `smorespro` and `smoresnet`; confirm
-  `github-webhook.stonecat-jazz.ts.net` and
-  `github-mirror.stonecat-jazz.ts.net` resolve.
+- [ ] Apply the estate state (see [Estate state](estate-state.md)): it adds
+  the grey-cloud `A` record for `github-webhook.sammohr.dev` pointing at the
+  edge and the Tailscale Services/grants `svc:github-webhook` reachable from
+  `smoresnet` and `svc:github-mirror` TCP 9418 reachable from `smorespro` and
+  `smoresnet` (plus `svc:sdlc`); confirm the three Service names resolve.
+  There is no AAAA record: the edge has no IPv6 allocation.
 - [ ] Create and install the `smores56` GitHub App on all repositories
   (including future repos), subscribe only to `push` events, and configure
   webhook URL `https://github-webhook.sammohr.dev/` with a webhook secret
@@ -406,7 +413,9 @@ deletes profile generations older than the cutoff (including comin
 generations) while keeping each active generation, then collects unreachable
 store paths. Build paths not referenced by a retained system or Home Manager
 generation, including CI-only cache paths, are not GC-rooted and disappear
-at the next weekly collection. DNS stays in OpenTofu outside this flake.
+at the next weekly collection. External estate state (Cloudflare DNS/CAA/
+mail records and Tailscale policy/Services) lives in this flake under
+`infra/` and `modules/estate.nix`; see [Estate state](estate-state.md).
 
 Trusted CI cache access requires repository variables
 `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` for the Tailscale federated OIDC
