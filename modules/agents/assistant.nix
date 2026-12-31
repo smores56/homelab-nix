@@ -500,6 +500,7 @@ in
     user = null;
     group = null;
     hostModule = {
+      systemd.services."microvm@agent-assistant".wants = [ "install-microvm-agent-assistant.service" ];
       homelab.storage.stateDirs = [
         {
           path = "/var/lib/state/agent/local";
@@ -917,6 +918,7 @@ in
           (!lib.any (
             s: lib.hasInfix "Documents" s.source || lib.hasInfix "Documents" s.mountPoint
           ) guestCfg.microvm.shares)
+          (lib.elem "install-microvm-agent-assistant.service" hostCfg.systemd.services."microvm@agent-assistant".wants)
           (lib.elem "d /var/lib/state/agent/local 0750 967 967 -" hostCfg.systemd.tmpfiles.rules)
           (lib.elem "d /var/lib/state/agent/local/email 0750 967 967 -" hostCfg.systemd.tmpfiles.rules)
           (lib.elem "d /var/lib/state/agent/local/calendar 0750 967 967 -" hostCfg.systemd.tmpfiles.rules)

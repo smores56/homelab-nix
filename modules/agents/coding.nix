@@ -501,6 +501,7 @@ in
     user = null;
     group = null;
     hostModule = {
+      systemd.services."microvm@agent-coding".wants = [ "install-microvm-agent-coding.service" ];
       homelab.storage.stateDirs = [
         {
           path = "/var/lib/state/agent/coding";
@@ -795,6 +796,7 @@ in
             "10.0.0.22 codeload.github.com"
             "10.0.0.9 sdlc"
           ])
+          (lib.elem "install-microvm-agent-coding.service" hostCfg.systemd.services."microvm@agent-coding".wants)
           (lib.elem "d /var/lib/state/agent/coding 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules)
           (hostCfg.services.restic.backups.agent-coding-r2.paths == [ "/state/agent/coding" ])
           (lib.all (exclude: lib.elem exclude hostCfg.services.restic.backups.agent-coding-r2.exclude) backupExcludes)
