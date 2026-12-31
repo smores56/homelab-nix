@@ -594,6 +594,31 @@ in
           (lib.hasInfix "IdentityFile ~/.ssh/id_ed25519_warpgate" (sshConfigText cfg))
           (lib.hasInfix "http://gateway.test:18011/coding/mcp" agents)
           (!lib.hasInfix "http://agent-gateway:18011/coding/mcp" agents)
+          (!lib.hasInfix "@GATEWAY_MCP_URL@" agents)
+          (lib.hasInfix "smores56/homelab-nix" agents)
+          (lib.hasInfix "brokered" agents)
+          (lib.hasInfix "gh auth login" agents)
+          (lib.hasInfix "gh pr create" agents)
+          (lib.hasInfix "required check `check`" agents)
+          (lib.hasInfix "gh pr merge --squash" agents)
+          (lib.hasInfix "overrides the generic personal-repo" agents)
+          (lib.hasInfix "other repositories are not available" agents)
+          (lib.hasInfix "`search` tool" agents)
+          (!lib.hasInfix "not installed and there is no GitHub PAT" agents)
+          (lib.all (tool: !lib.hasInfix tool agents) [
+            "get_me"
+            "get_file_contents"
+            "push_files"
+            "create_or_update_file"
+            "create_pull_request"
+            "update_pull_request"
+            "merge_pull_request"
+            "issue_read"
+            "issue_write"
+            "list_issue_types"
+          ])
+          (!lib.hasInfix "AGENT_CODING_GITHUB_TOKEN" agents)
+          (!lib.hasInfix "agent-coding-github-token" agents)
           (credentialFiles.OPENCODE_SERVER_PASSWORD == "/run/secrets/agent-coding-password")
           (builtins.attrNames credentialFiles == [ "OPENCODE_SERVER_PASSWORD" ])
           (!(builtins.hasAttr "AGENT_CODING_GITHUB_TOKEN" credentialFiles))

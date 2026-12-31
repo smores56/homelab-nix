@@ -25,42 +25,7 @@ let
     "search"
   ];
 
-  codingToolNames = [
-    "get_me"
-    "get_file_contents"
-    "search_code"
-    "search_commits"
-    "search_repositories"
-    "search_issues"
-    "search_pull_requests"
-    "get_commit"
-    "list_commits"
-    "list_branches"
-    "create_branch"
-    "push_files"
-    "create_or_update_file"
-    "delete_file"
-    "create_pull_request"
-    "update_pull_request"
-    "update_pull_request_branch"
-    "pull_request_read"
-    "list_pull_requests"
-    "pull_request_review_write"
-    "add_comment_to_pending_review"
-    "add_reply_to_pull_request_comment"
-    "merge_pull_request"
-    "issue_read"
-    "issue_write"
-    "list_issues"
-    "add_issue_comment"
-    "update_issue_comment"
-    "update_issue_status"
-    "sub_issue_write"
-    "get_label"
-    "list_issue_fields"
-    "list_issue_types"
-    "search"
-  ];
+  codingToolNames = [ "search" ];
 
   egressHostNames = [
     "agent.tinyfish.ai"
@@ -170,11 +135,6 @@ let
           backendAuth = backendAuth "x-api-key" "" "__IMMICH_API_KEY_FILE__";
           requestHeaderModifier.set.Host = cfg.immichHostHeader;
         };
-      };
-      githubTarget = {
-        name = "github";
-        mcp.host = "http://${cfg.upstreamListenAddress}:${toString cfg.githubPort}/mcp";
-        policies.backendAuth = backendAuth "Authorization" "Bearer " "__GITHUB_TOKEN_FILE__";
       };
       tinyfishTarget = {
         name = "tinyfish";
@@ -291,10 +251,7 @@ let
           }
           {
             path = "/coding/mcp";
-            targets = [
-              githubTarget
-              tinyfishTarget
-            ];
+            targets = [ tinyfishTarget ];
             policies.mcpAuthorization.rules = authRules cfg.codingTools;
           }
         ];
@@ -309,10 +266,6 @@ let
         egress = {
           port = cfg.proxyPort;
           bindAddress = cfg.proxyListenAddress;
-        };
-        github = {
-          port = cfg.githubPort;
-          bindAddress = cfg.upstreamListenAddress;
         };
         tinyfish = {
           port = cfg.tinyfishPort;
@@ -334,23 +287,6 @@ let
           }
         ) cfg.egressHosts
         ++ [
-          {
-            gateways = [ "github" ];
-            matches = [
-              {
-                path.exact = "/mcp";
-              }
-            ];
-            backends = [
-              {
-                host = "${cfg.githubUpstreamHost}:${toString cfg.upstreamTlsPort}";
-                policies = {
-                  backendTLS.hostname = cfg.githubUpstreamHost;
-                  requestHeaderModifier.set.Host = cfg.githubUpstreamHost;
-                };
-              }
-            ];
-          }
           {
             gateways = [ "tinyfish" ];
             matches = [
@@ -485,12 +421,6 @@ let
           description = "Loopback address for broker-to-egress MCP upstream listeners.";
         };
 
-        githubPort = lib.mkOption {
-          type = lib.types.port;
-          default = 18016;
-          description = "Internal GitHub MCP upstream port.";
-        };
-
         githubBrokerPort = lib.mkOption {
           type = lib.types.port;
           default = 443;
@@ -515,12 +445,6 @@ let
           description = "Host header rewritten on Immich requests.";
         };
 
-        githubUpstreamHost = lib.mkOption {
-          type = lib.types.str;
-          default = "api.githubcopilot.com";
-          description = "GitHub MCP upstream TLS host.";
-        };
-
         tinyfishUpstreamHost = lib.mkOption {
           type = lib.types.str;
           default = "agent.tinyfish.ai";
@@ -542,7 +466,7 @@ let
         githubTokenCredential = lib.mkOption {
           type = lib.types.str;
           default = "AGENT_CODING_GITHUB_TOKEN";
-          description = "Systemd credential name for the coding GitHub token.";
+          description = "Systemd credential name for the GitHub ingress broker PAT.";
         };
 
         githubBrokerCaKeyCredential = lib.mkOption {
@@ -584,7 +508,7 @@ let
         ];
 
         systemd.services.agentgateway = {
-          description = "agentgateway MCP broker (Immich, GitHub and TinyFish tools)";
+          description = "agentgateway MCP broker (Immich and TinyFish tools) and GitHub ingress broker";
           after = [ "network-online.target" ];
           wants = [ "network-online.target" ];
           wantedBy = [ "multi-user.target" ];
@@ -634,6 +558,8 @@ let
   cfg = gateway.homelab.agents.gateway;
   broker = mkBrokerConfig cfg;
   egress = mkEgressConfig cfg;
+  assistantEndpoint = builtins.head broker.mcp.endpoints;
+  codingEndpoint = builtins.elemAt broker.mcp.endpoints 1;
   yaml = lib.generators.toYAML { };
   brokerCa = ./files/gateway/github-broker-ca.pem;
   apiRoute = lib.findFirst (
@@ -1086,28 +1012,60 @@ in
         lib.all (x: x) [
           (cfg.mcpPort == 18011)
           (cfg.proxyPort == 18012)
-          (cfg.githubPort == 18016)
           (cfg.githubBrokerPort == 443)
           (cfg.tinyfishPort == 18017)
+          (!(testSystem.options.homelab.agents.gateway ? githubPort))
+          (!(testSystem.options.homelab.agents.gateway ? githubUpstreamHost))
           (builtins.length broker.mcp.endpoints == 2)
-          ((builtins.head broker.mcp.endpoints).path == "/assistant/mcp")
+          (assistantEndpoint.path == "/assistant/mcp")
           (lib.elem "immich_album_list" cfg.assistantTools)
           (lib.elem "immich_asset_search" cfg.assistantTools)
           (lib.elem "search" cfg.assistantTools)
           (!lib.elem "immich_asset_delete" cfg.assistantTools)
-          ((builtins.elemAt broker.mcp.endpoints 1).path == "/coding/mcp")
-          (lib.elem "push_files" cfg.codingTools)
-          (lib.elem "create_pull_request" cfg.codingTools)
-          (lib.elem "list_issue_types" cfg.codingTools)
+          (codingEndpoint.path == "/coding/mcp")
           (lib.elem "search" cfg.codingTools)
+          (cfg.codingTools == [ "search" ])
           (builtins.length cfg.assistantTools == 8)
-          (builtins.length cfg.codingTools == 34)
+          (builtins.length cfg.codingTools == 1)
           (builtins.length cfg.egressHosts == 19)
           (lib.elem "sync-1.services.mozilla.com" cfg.egressHosts)
           (lib.elem "agent.tinyfish.ai" cfg.egressHosts)
+          (lib.elem "github.com" cfg.egressHosts)
+          (lib.elem "api.github.com" cfg.egressHosts)
+          (lib.elem "codeload.github.com" cfg.egressHosts)
           (!lib.elem "apk.cgr.dev" cfg.egressHosts)
-          (lib.any (r: r.allow == ''mcp.tool.name == "immich_album_list"'') (builtins.head broker.mcp.endpoints).policies.mcpAuthorization.rules)
-          (lib.any (r: r.allow == ''mcp.tool.name == "push_files"'') (builtins.elemAt broker.mcp.endpoints 1).policies.mcpAuthorization.rules)
+          (lib.any (r: r.allow == ''mcp.tool.name == "immich_album_list"'') assistantEndpoint.policies.mcpAuthorization.rules)
+          (builtins.length assistantEndpoint.targets == 2)
+          (map (t: t.name) assistantEndpoint.targets == [ "immich" "tinyfish" ])
+          (builtins.length assistantEndpoint.policies.mcpAuthorization.rules == 8)
+          (codingEndpoint.targets == [
+            {
+              name = "tinyfish";
+              mcp.host = "http://127.0.0.1:18017/mcp";
+              policies.backendAuth.credentials = [
+                {
+                  location.header = {
+                    name = "Authorization";
+                    prefix = "Bearer ";
+                  };
+                  key.file = "__TINYFISH_API_KEY_FILE__";
+                }
+              ];
+            }
+          ])
+          (codingEndpoint.policies.mcpAuthorization.rules == [
+            { allow = ''mcp.tool.name == "search"''; }
+          ])
+          (!(builtins.hasAttr "github" broker.gateways))
+          (!(builtins.hasAttr "github" egress.gateways))
+          (!(lib.any (t: t.name == "github") (lib.concatMap (e: e.targets) broker.mcp.endpoints)))
+          (!lib.hasInfix "api.githubcopilot.com" (builtins.toJSON broker))
+          (!lib.hasInfix "api.githubcopilot.com" (builtins.toJSON egress))
+          (!lib.hasInfix "18016" (builtins.toJSON broker))
+          (!lib.hasInfix "18016" (builtins.toJSON egress))
+          (!lib.hasInfix ("push" + "_files") (builtins.toJSON broker))
+          (!lib.hasInfix "create_pull_request" (builtins.toJSON broker))
+          (!lib.hasInfix "__GITHUB_TOKEN_FILE__" (builtins.toJSON codingEndpoint))
           (lib.hasInfix "__IMMICH_API_KEY_FILE__" (builtins.toJSON broker))
           (lib.hasInfix "__GITHUB_TOKEN_FILE__" (builtins.toJSON broker))
           (lib.hasInfix "__GITHUB_BASIC_TOKEN_FILE__" (builtins.toJSON broker))
@@ -1209,9 +1167,9 @@ in
           (!(builtins.hasAttr "AGENT_GITHUB_BASIC_TOKEN" credentialFiles))
           (egress.frontendPolicies.connect.mode == "route")
           (egress.gateways.egress.bindAddress == "0.0.0.0")
-          (egress.gateways.github.bindAddress == "127.0.0.1")
           (egress.gateways.tinyfish.bindAddress == "127.0.0.1")
-          (lib.any (r: r.backends == [ { host = "api.githubcopilot.com:443"; policies = { backendTLS.hostname = "api.githubcopilot.com"; requestHeaderModifier.set.Host = "api.githubcopilot.com"; }; } ]) egress.routes)
+          (builtins.length egress.routes == builtins.length cfg.egressHosts + 1)
+          (!lib.any (r: r.gateways == [ "github" ]) egress.routes)
           (lib.any (r: r.hostnames == [ "accounts.firefox.com" ]) egress.routes)
           (!lib.elem "uploads.github.com" cfg.egressHosts)
           (!lib.any (r: lib.elem "uploads.github.com" (r.hostnames or [ ])) egress.routes)
