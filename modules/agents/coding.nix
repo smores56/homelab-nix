@@ -96,6 +96,7 @@ let
     }
     gh auth setup-git --hostname github.com
     git config --global http.https://github.com/.proactiveAuth basic
+    git config --global lfs.https://github.com/.access basic
     git config --global user.name 'OpenCode Agent'
     git config --global user.email 'sam@sammohr.dev'
     ensure_instead_of 'git@github.com:'
@@ -148,6 +149,7 @@ let
         cfg.package
         pkgs.agent-browser
         pkgs.git
+        pkgs.git-lfs
         pkgs.gh
         pkgs.openssh
         pkgs.ripgrep
@@ -260,6 +262,8 @@ let
           default = [
             "api.github.com"
             "github.com"
+            "uploads.github.com"
+            "lfs.github.com"
             "codeload.github.com"
           ];
           description = "Gateway-owned GitHub hostnames mapped to agent-gateway in /etc/hosts.";
@@ -301,6 +305,9 @@ let
 
         networking.extraHosts = lib.concatMapStrings (host: "10.0.0.22 ${host}\n") cfg.githubBrokerHosts;
         security.pki.certificateFiles = [ brokerCaFile ];
+
+        programs.git.enable = true;
+        programs.git.lfs.enable = true;
 
         users.users.${cfg.user} = lib.mkIf cfg.createUser {
           isSystemUser = true;
@@ -540,6 +547,7 @@ in
           (lib.hasInfix "export GH_TOKEN=brokered" start)
           (lib.hasInfix "gh auth setup-git --hostname github.com" start)
           (lib.hasInfix "http.https://github.com/.proactiveAuth basic" start)
+          (lib.hasInfix "lfs.https://github.com/.access basic" start)
           (lib.hasInfix "git config --global user.name 'OpenCode Agent'" start)
           (lib.hasInfix "git config --global user.email 'sam@sammohr.dev'" start)
           (lib.hasInfix "url.https://github.com/.insteadOf" start)
@@ -560,13 +568,22 @@ in
           (lib.hasInfix "github.com" coding.systemd.services.opencode-coding.environment.NO_PROXY)
           (lib.elem "github.com" cfg.noProxy)
           (!lib.elem "api.github.com" cfg.noProxy)
+          (!lib.elem "lfs.github.com" cfg.noProxy)
           (cfg.githubBrokerHosts == [
             "api.github.com"
             "github.com"
+            "uploads.github.com"
+            "lfs.github.com"
             "codeload.github.com"
           ])
+          (coding.programs.git.enable == true)
+          (coding.programs.git.lfs.enable == true)
+          (lib.hasInfix "[filter \"lfs\"]" coding.environment.etc.gitconfig.text)
+          (lib.hasInfix "git-lfs clean -- %f" coding.environment.etc.gitconfig.text)
+          (lib.hasInfix "git-lfs filter-process" coding.environment.etc.gitconfig.text)
           (lib.any (p: lib.hasPrefix "bash" (p.pname or "")) coding.systemd.services.opencode-coding.path)
           (lib.any (p: (p.pname or "") == "agent-browser") coding.systemd.services.opencode-coding.path)
+          (lib.any (p: (p.pname or "") == "git-lfs") coding.systemd.services.opencode-coding.path)
           (lib.any (p: (p.pname or "") == "gh") coding.systemd.services.opencode-coding.path)
           (lib.any (p: lib.hasSuffix "github-broker-ca.pem" (toString p)) coding.security.pki.certificateFiles)
           (lib.elem 49374 coding.networking.firewall.allowedTCPPorts)
@@ -595,6 +612,8 @@ in
             "10.0.0.50 warpgate"
             "10.0.0.22 api.github.com"
             "10.0.0.22 github.com"
+            "10.0.0.22 uploads.github.com"
+            "10.0.0.22 lfs.github.com"
             "10.0.0.22 codeload.github.com"
           ])
           (lib.elem "d /var/lib/state/agent/coding 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules)
@@ -704,6 +723,8 @@ in
             cmp state-first "$HOME/fake-git-state"
             test "$(wc -l < "$HOME/gh-calls")" -eq 2
             grep -Fqx 'http.https://github.com/.proactiveAuth|basic' "$HOME/fake-git-state"
+            grep -Fqx 'lfs.https://github.com/.access|basic' "$HOME/fake-git-state"
+            test "$(grep -c '^lfs.https://github.com/.access|' "$HOME/fake-git-state")" -eq 1
             grep -Fqx 'user.name|OpenCode Agent' "$HOME/fake-git-state"
             grep -Fqx 'user.email|sam@sammohr.dev' "$HOME/fake-git-state"
             test "$(grep -c '^user.name|' "$HOME/fake-git-state")" -eq 1

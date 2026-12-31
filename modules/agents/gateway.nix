@@ -97,6 +97,8 @@ let
   }) tools;
 
   gitSmartHttpPathRegex = "^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\\.git)?/(?:info/refs|git-upload-pack|git-receive-pack)$";
+  gitLfsPathRegex = "^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\\.git)?/info/lfs/objects/(?:batch|[0-9a-fA-F]+(?:/verify)?)$";
+  gitLfsLockVerifyPathRegex = "^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\\.git)?/info/lfs/locks/verify$";
 
   githubGitMatches = [
     {
@@ -105,6 +107,41 @@ let
     }
     {
       path.regex = gitSmartHttpPathRegex;
+      method = "POST";
+    }
+    {
+      path.regex = gitLfsPathRegex;
+      method = "GET";
+    }
+    {
+      path.regex = gitLfsPathRegex;
+      method = "POST";
+    }
+    {
+      path.regex = gitLfsLockVerifyPathRegex;
+      method = "POST";
+    }
+  ];
+
+  uploadsReleaseAssetPathRegex = "^/repos/smores56/homelab-nix/releases/[0-9]+/assets$";
+  uploadsUserAttachmentPathRegex = "^/user-attachments/assets$";
+
+  githubUploadsMatches = [
+    {
+      path.regex = uploadsReleaseAssetPathRegex;
+      method = "POST";
+    }
+    {
+      path.regex = uploadsUserAttachmentPathRegex;
+      method = "POST";
+    }
+  ];
+
+  lfsVerifyPathRegex = "^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/objects/[0-9a-fA-F]+/verify$";
+
+  githubLfsVerifyMatches = [
+    {
+      path.regex = lfsVerifyPathRegex;
       method = "POST";
     }
   ];
@@ -173,6 +210,35 @@ let
           }
         ];
       };
+      githubUploadsRoute = {
+        gateways = [ "githubBroker" ];
+        hostnames = [ "uploads.github.com" ];
+        matches = githubUploadsMatches;
+        backends = [
+          {
+            host = "uploads.github.com:443";
+            policies = {
+              backendTLS.hostname = "uploads.github.com";
+              requestHeaderModifier.set.Host = "uploads.github.com";
+              backendAuth = backendAuth "Authorization" "Bearer " "__GITHUB_TOKEN_FILE__";
+            };
+          }
+        ];
+      };
+      githubLfsVerifyRoute = {
+        gateways = [ "githubBroker" ];
+        hostnames = [ "lfs.github.com" ];
+        matches = githubLfsVerifyMatches;
+        backends = [
+          {
+            host = "lfs.github.com:443";
+            policies = {
+              backendTLS.hostname = "lfs.github.com";
+              requestHeaderModifier.set.Host = "lfs.github.com";
+            };
+          }
+        ];
+      };
       githubCodeloadRoute = {
         gateways = [ "githubBroker" ];
         hostnames = [ "codeload.github.com" ];
@@ -207,6 +273,8 @@ let
       routes = [
         githubApiRoute
         githubGitRoute
+        githubUploadsRoute
+        githubLfsVerifyRoute
         githubCodeloadRoute
       ];
       mcp = {
@@ -593,6 +661,30 @@ let
     else
       builtins.head gitRoute.backends;
   gitBackendAuth = if gitRoute == null then { } else gitBackend.policies.backendAuth or { };
+  uploadsRoute = lib.findFirst (
+    r: r.gateways == [ "githubBroker" ] && r.hostnames == [ "uploads.github.com" ]
+  ) null broker.routes;
+  uploadsBackend =
+    if uploadsRoute == null then
+      {
+        host = "";
+        policies = { };
+      }
+    else
+      builtins.head uploadsRoute.backends;
+  uploadsBackendAuth =
+    if uploadsRoute == null then { } else uploadsBackend.policies.backendAuth or { };
+  lfsVerifyRoute = lib.findFirst (
+    r: r.gateways == [ "githubBroker" ] && r.hostnames == [ "lfs.github.com" ]
+  ) null broker.routes;
+  lfsVerifyBackend =
+    if lfsVerifyRoute == null then
+      {
+        host = "";
+        policies = { };
+      }
+    else
+      builtins.head lfsVerifyRoute.backends;
   codeloadRoute = lib.findFirst (
     r: r.gateways == [ "githubBroker" ] && r.hostnames == [ "codeload.github.com" ]
   ) null broker.routes;
@@ -736,7 +828,8 @@ in
         import http.client, json, sys, time
 
         port = int(sys.argv[1])
-        expected_auth = ["Basic " + sys.argv[2]]
+        expected_basic = ["Basic " + sys.argv[2]]
+        expected_bearer = ["Bearer " + sys.argv[3]]
 
         def request(method, path, host, authorization=None):
             headers = {"Host": host}
@@ -769,12 +862,17 @@ in
             assert payload["method"] == method, payload
             assert payload["path"] == path, payload
             assert payload["host"] == "github.com", payload
-            assert payload["authorization"] == expected_auth, payload
+            assert payload["authorization"] == expected_basic, payload
 
         expect_git("GET", probe_path, "Basic Y2xpZW50LWR1bW15")
         expect_git("GET", "/smores56/homelab-nix/info/refs?service=git-upload-pack", "Bearer client-dummy")
         expect_git("POST", "/smores56/homelab-nix.git/git-upload-pack", "Basic Y2xpZW50LWR1bW15")
         expect_git("POST", "/smores56/homelab-nix/git-receive-pack", None)
+        expect_git("POST", "/smores56/homelab-nix.git/info/lfs/objects/batch", "Basic Y2xpZW50LWR1bW15")
+        expect_git("GET", "/smores56/homelab-nix/info/lfs/objects/deadbeef?download=1", "Bearer client-dummy")
+        expect_git("POST", "/smores56/homelab-nix.git/info/lfs/objects/deadbeef/verify", None)
+        expect_git("POST", "/smores56/homelab-nix.git/info/lfs/locks/verify", "Basic Y2xpZW50LWR1bW15")
+        expect_git("POST", "/smores56/homelab-nix/info/lfs/locks/verify", "Bearer client-dummy")
 
         for method, path in [
             ("GET", "/login/"),
@@ -782,9 +880,80 @@ in
             ("GET", "/smores56/homelab-nix"),
             ("GET", "/smores56/homelab-nix/pulls"),
             ("PUT", "/smores56/homelab-nix.git/git-upload-pack"),
+            ("PUT", "/smores56/homelab-nix.git/info/lfs/objects/deadbeef"),
+            ("GET", "/smores56/homelab-nix.git/info/lfs/foo"),
+            ("GET", "/smores56/homelab-nix.git/info/lfs/objects/batch/extra"),
+            ("GET", "/smores56/homelab-nix.git/info/lfs/objects/deadbeef/extra"),
+            ("GET", "/smores56/homelab-nix.git/info/lfs/locks/verify"),
+            ("POST", "/smores56/homelab-nix.git/info/lfs/locks"),
+            ("POST", "/smores56/homelab-nix.git/info/lfs/locks/verify/extra"),
         ]:
             status, body = request(method, path, "github.com", "Basic Y2xpZW50LWR1bW15")
             assert status == 404, (method, path, status, body)
+
+        def expect_upload(method, path):
+            status, body = request(method, path, "uploads.github.com", "Bearer client-dummy")
+            assert status == 200, (method, path, status, body)
+            payload = json.loads(body)
+            assert payload["method"] == method, payload
+            assert payload["path"] == path, payload
+            assert payload["host"] == "uploads.github.com", payload
+            assert payload["authorization"] == expected_bearer, payload
+
+        expect_upload("POST", "/repos/smores56/homelab-nix/releases/123/assets")
+        expect_upload("POST", "/repos/smores56/homelab-nix/releases/123/assets?name=artifact.tar.gz")
+        expect_upload("POST", "/user-attachments/assets")
+        expect_upload("POST", "/user-attachments/assets?name=shot.png")
+
+        for method, path, host in [
+            ("POST", "/repos/smores56/other-repo/releases/123/assets", "uploads.github.com"),
+            ("POST", "/repos/other/homelab-nix/releases/123/assets", "uploads.github.com"),
+            ("POST", "/repos/smores56/homelab-nix/releases/abc/assets", "uploads.github.com"),
+            ("POST", "/repos/smores56/homelab-nix/releases/123/assets/extra", "uploads.github.com"),
+            ("POST", "/repos/smores56/homelab-nix/releases/123/assets/", "uploads.github.com"),
+            ("POST", "/user-attachments/assets/extra", "uploads.github.com"),
+            ("GET", "/repos/smores56/homelab-nix/releases/123/assets", "uploads.github.com"),
+            ("PUT", "/repos/smores56/homelab-nix/releases/123/assets", "uploads.github.com"),
+            ("GET", "/user-attachments/assets", "uploads.github.com"),
+            ("POST", "/user-attachments/assets", "github.com"),
+            ("POST", "/user-attachments/assets", "gist.github.com"),
+            ("POST", "/user-attachments/assets", "evil.example"),
+        ]:
+            status, body = request(method, path, host, "Bearer client-dummy")
+            assert status == 404, (method, path, host, status, body)
+
+        def expect_lfs_verify(path, authorization):
+            status, body = request("POST", path, "lfs.github.com", authorization)
+            assert status == 200, (path, status, body)
+            payload = json.loads(body)
+            assert payload["method"] == "POST", payload
+            assert payload["path"] == path, payload
+            assert payload["host"] == "lfs.github.com", payload
+            assert payload["authorization"] == [authorization], payload
+
+        expect_lfs_verify(
+            "/smores56/homelab-nix/objects/deadbeef/verify",
+            "RemoteAuth remote-auth-token",
+        )
+        expect_lfs_verify(
+            "/smores56/homelab-nix/objects/deadbeef/verify?x=1",
+            "Basic Y2xpZW50LWR1bW15",
+        )
+
+        for method, path, host in [
+            ("POST", "/smores56/homelab-nix/objects/deadbeef", "lfs.github.com"),
+            ("POST", "/smores56/homelab-nix/objects/deadbeef/verify/extra", "lfs.github.com"),
+            ("POST", "/smores56/objects/deadbeef/verify", "lfs.github.com"),
+            ("POST", "/smores56/homelab-nix/objects/nothex/verify", "lfs.github.com"),
+            ("GET", "/smores56/homelab-nix/objects/deadbeef/verify", "lfs.github.com"),
+            ("PUT", "/smores56/homelab-nix/objects/deadbeef/verify", "lfs.github.com"),
+            ("POST", "/login/oauth/authorize", "lfs.github.com"),
+            ("POST", "/smores56/homelab-nix/objects/deadbeef/verify", "github.com"),
+            ("POST", "/smores56/homelab-nix/objects/deadbeef/verify", "uploads.github.com"),
+            ("POST", "/smores56/homelab-nix/objects/deadbeef/verify", "evil.example"),
+        ]:
+            status, body = request(method, path, host, "RemoteAuth remote-auth-token")
+            assert status == 404, (method, path, host, status, body)
 
         status, body = request(
             "GET", "/smores56/homelab-nix/tar.gz/refs/heads/main", "codeload.github.com"
@@ -833,6 +1002,8 @@ in
         };
         routes = lib.filter (r: r != null) [
           (githubMockRoute gitRoute)
+          (githubMockRoute uploadsRoute)
+          (githubMockRoute lfsVerifyRoute)
           (githubMockRoute codeloadRoute)
         ];
       });
@@ -964,9 +1135,18 @@ in
             }
           ])
           (!(builtins.hasAttr "Authorization" apiBackend.policies.requestHeaderModifier.set))
-          (builtins.length broker.routes == 3)
+          (builtins.length broker.routes == 5)
           (gitRoute != null)
           (gitRoute != null && gitRoute.matches == githubGitMatches)
+          (lib.any (m: m.method == "GET" && lib.hasInfix "info/lfs/objects/" m.path.regex) githubGitMatches)
+          (lib.any (m: m.method == "POST" && lib.hasInfix "info/lfs/objects/" m.path.regex) githubGitMatches)
+          (lib.any (
+            m: m.method == "POST" && m.path.regex == gitLfsLockVerifyPathRegex
+          ) githubGitMatches)
+          (!lib.any (
+            m: m.method != "POST" && m.path.regex == gitLfsLockVerifyPathRegex
+          ) githubGitMatches)
+          (lib.hasInfix "/info/lfs/locks/verify" gitLfsLockVerifyPathRegex)
           (gitBackend.host == "github.com:443")
           (gitBackend.policies.backendTLS.hostname == "github.com")
           (gitBackend.policies.requestHeaderModifier.set.Host == "github.com")
@@ -979,6 +1159,39 @@ in
               key.file = "__GITHUB_BASIC_TOKEN_FILE__";
             }
           ])
+          (uploadsRoute != null)
+          (uploadsRoute != null && uploadsRoute.matches == githubUploadsMatches)
+          (builtins.length githubUploadsMatches == 2)
+          (lib.any (
+            m: m.method == "POST" && m.path.regex == "^/repos/smores56/homelab-nix/releases/[0-9]+/assets$"
+          ) githubUploadsMatches)
+          (lib.any (
+            m: m.method == "POST" && m.path.regex == "^/user-attachments/assets$"
+          ) githubUploadsMatches)
+          (uploadsBackend.host == "uploads.github.com:443")
+          (uploadsBackend.policies.backendTLS.hostname == "uploads.github.com")
+          (uploadsBackend.policies.requestHeaderModifier.set.Host == "uploads.github.com")
+          (uploadsBackendAuth.credentials == [
+            {
+              location.header = {
+                name = "Authorization";
+                prefix = "Bearer ";
+              };
+              key.file = "__GITHUB_TOKEN_FILE__";
+            }
+          ])
+          (!(builtins.hasAttr "Authorization" uploadsBackend.policies.requestHeaderModifier.set))
+          (lfsVerifyRoute != null)
+          (lfsVerifyRoute != null && lfsVerifyRoute.matches == githubLfsVerifyMatches)
+          (builtins.length githubLfsVerifyMatches == 1)
+          (lib.any (
+            m: m.method == "POST" && m.path.regex == "^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/objects/[0-9a-fA-F]+/verify$"
+          ) githubLfsVerifyMatches)
+          (lfsVerifyBackend.host == "lfs.github.com:443")
+          (lfsVerifyBackend.policies.backendTLS.hostname == "lfs.github.com")
+          (lfsVerifyBackend.policies.requestHeaderModifier.set.Host == "lfs.github.com")
+          (!(builtins.hasAttr "backendAuth" lfsVerifyBackend.policies))
+          (!(builtins.hasAttr "Authorization" lfsVerifyBackend.policies.requestHeaderModifier.set))
           (codeloadRoute != null)
           (codeloadBackend.host == "codeload.github.com:443")
           (codeloadBackend.policies.backendTLS.hostname == "codeload.github.com")
@@ -1000,6 +1213,11 @@ in
           (egress.gateways.tinyfish.bindAddress == "127.0.0.1")
           (lib.any (r: r.backends == [ { host = "api.githubcopilot.com:443"; policies = { backendTLS.hostname = "api.githubcopilot.com"; requestHeaderModifier.set.Host = "api.githubcopilot.com"; }; } ]) egress.routes)
           (lib.any (r: r.hostnames == [ "accounts.firefox.com" ]) egress.routes)
+          (!lib.elem "uploads.github.com" cfg.egressHosts)
+          (!lib.any (r: lib.elem "uploads.github.com" (r.hostnames or [ ])) egress.routes)
+          (!lib.elem "lfs.github.com" cfg.egressHosts)
+          (!lib.any (r: lib.elem "lfs.github.com" (r.hostnames or [ ])) egress.routes)
+          (!lib.any (h: lib.hasPrefix "*" h) cfg.egressHosts)
           (gateway.systemd.services.agentgateway.serviceConfig.CapabilityBoundingSet == [ "CAP_NET_BIND_SERVICE" ])
           (gateway.systemd.services.agentgateway.serviceConfig.AmbientCapabilities == [ "CAP_NET_BIND_SERVICE" ])
           (gateway.systemd.services.agentgateway-egress.serviceConfig.CapabilityBoundingSet == [ "" ])
@@ -1098,6 +1316,7 @@ in
           -e "s|__GITHUB_TOKEN_FILE__|$PWD/creds/AGENT_CODING_GITHUB_TOKEN|g" \
           ${authCheckConfig} > auth-check.yaml
         sed \
+          -e "s|__GITHUB_TOKEN_FILE__|$PWD/creds/AGENT_CODING_GITHUB_TOKEN|g" \
           -e "s|__GITHUB_BASIC_TOKEN_FILE__|$PWD/broker-runtime/github-basic-token|g" \
           ${githubMockConfig} > github-mock.yaml
         ${pkg}/bin/agentgateway --validate-only --file github-mock.yaml
@@ -1128,7 +1347,7 @@ in
           cat backend.log auth-gateway.log || true
           exit 1
         fi
-        if ! ${pkgs.python3}/bin/python3 ${githubRouteCheckScript} ${toString githubMockPort} "$expected_basic"; then
+        if ! ${pkgs.python3}/bin/python3 ${githubRouteCheckScript} ${toString githubMockPort} "$expected_basic" fake-key; then
           cat github-backend.log github-gateway.log || true
           exit 1
         fi
