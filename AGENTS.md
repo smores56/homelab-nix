@@ -63,12 +63,20 @@ These rules apply to everyone working in `smores56/homelab-nix`. Read
 ## Workflow
 
 - One writer per checkout. Work in a git worktree at `.worktrees/<slug>`
-  inside the repo, created from `origin/main` after `git fetch`:
-  `git worktree add .worktrees/<slug> -b smores/<slug> origin/main`.
-  Never share a worktree, and do not work in the main checkout.
-- Branch shape: `smores/<slug>`. Conventional Commits
+  inside the repo, created after `git fetch` with
+  `wt switch --create <slug> --base origin/main`; use `wt list` to list
+  worktrees and `wt remove <slug>` after landing. Never share a worktree, and
+  do not work in the main checkout.
+- Clone repositories with `ghq get <owner/repo>` on managed hosts (`gc` in
+  fish); the coding guest has no GitHub credential and uses `git clone` or
+  agent-tools. Checkouts live at `~/Repos/<host>/<owner>/<repo>`.
+- Branch shape: `<slug>`. Conventional Commits
   (`type(scope): description`), one task per commit, commit before running
   the gate.
+- Worktrunk's user-level `post-start` hook copies gitignored local files
+  (`.env*`, `.direnv/`) into new worktrees only when the repo commits a
+  `.worktreeinclude`; this repo carries one. Do not add project
+  `.config/wt.toml` hooks.
 - Gate: `nix build .#all-checks`. Where a Nix daemon is available the same
   gate is `iets nix build .#all-checks`. Report the command, exit code and
   summary line; never claim green without them. Never use `--no-verify`,
