@@ -90,9 +90,4 @@ in
         run chmod 0700 ${lib.escapeShellArg beadsConfigHome} ${lib.escapeShellArg beadsDir}
       '';
     };
-
-  perSystem = { pkgs, ... }: {
-    packages.sdlc = pkgs.callPackage ../../packages/sdlc/package.nix { };
-    checks.sdlc = pkgs.callPackage ../../packages/sdlc/package.nix { };
-  };
 }
