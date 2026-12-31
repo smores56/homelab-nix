@@ -27,7 +27,6 @@
           };
           pull.rebase = true;
           push.autoSetupRemote = true;
-          push.default = "upstream";
           fetch.prune = true;
           rebase = {
             autoStash = true;

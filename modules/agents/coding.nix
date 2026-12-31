@@ -37,6 +37,11 @@ let
         excludesfile = ~/.config/git/ignore
     [ghq]
         root = ~/Repos
+    [init]
+        defaultBranch = main
+    [user]
+        name = Sam Mohr
+        email = sam@sammohr.dev
   '';
 
   guestGitIgnoreText = ''
@@ -100,8 +105,8 @@ let
 
       rm -rf -- "$state/.config/opencode/plugins/one-coordinator"
       cp -R -- ${./files/opencode/plugins/one-coordinator} "$state/.config/opencode/plugins/one-coordinator"
-      chown -R ${owner} "$state/.config" "$state/.ssh" "$state/workspace" "$state/.local"
-      chmod -R u+rwX,go-w "$state/.config" "$state/.ssh" "$state/workspace" "$state/.local"
+      chown -R ${owner} "$state/.config" "$state/.ssh" "$state/workspace" "$state/Repos" "$state/.local"
+      chmod -R u+rwX,go-w "$state/.config" "$state/.ssh" "$state/workspace" "$state/Repos" "$state/.local"
     '';
 
   startText =
@@ -529,6 +534,9 @@ in
           (parsed.shell == "{env:HOME}/.config/shell/opencode/bash")
           (lib.hasInfix "root = ~/Repos" guestGitConfigText)
           (lib.hasInfix "excludesfile = ~/.config/git/ignore" guestGitConfigText)
+          (lib.hasInfix "name = Sam Mohr" guestGitConfigText)
+          (lib.hasInfix "email = sam@sammohr.dev" guestGitConfigText)
+          (lib.hasInfix "defaultBranch = main" guestGitConfigText)
           (lib.hasInfix ".worktrees/" guestGitIgnoreText)
           (lib.hasInfix "worktree-path = \".worktrees/{{ branch | sanitize }}\"" guestWorktrunkConfigText)
           (lib.hasInfix "wt step copy-ignored --require-include" guestWorktrunkConfigText)
@@ -541,6 +549,7 @@ in
           (lib.any (p: (p.pname or "") == "ghq") coding.systemd.services.opencode-coding.path)
           (lib.any (p: (p.pname or "") == "worktrunk") coding.systemd.services.opencode-coding.path)
           (lib.hasInfix "/var/lib/state/agent/coding/Repos" prepare)
+          (lib.hasInfix "$state/Repos" prepare)
           (lib.hasInfix "cp -R --" prepare)
           (lib.hasInfix "plugins/one-coordinator" prepare)
           (lib.hasInfix "serve --hostname 0.0.0.0 --port 49374" start)

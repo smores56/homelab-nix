@@ -73,7 +73,13 @@ These rules apply to everyone working in `smores56/homelab-nix`. Read
   live at `~/Repos/<host>/<owner>/<repo>`.
 - Branch shape: `<slug>`. Conventional Commits
   (`type(scope): description`), one task per commit, commit before running
-  the gate.
+  the gate. A migrated branch still tracking an older `origin/smores/<name>`
+  PR head keeps that upstream and pushes with
+  `git push origin HEAD:smores/<name>`; new `<slug>` branches use plain
+  `git push` (`push.autoSetupRemote` sets `origin/<slug>`).
+- OpenCode starts a fresh shell for each shell-tool call: `wt switch` changes
+  directory only within that call, so pass the worktree path as `workdir` or
+  chain commands with `&&`.
 - Worktrunk's user-level `post-start` hook copies gitignored local files
   (`.env*`, `.direnv/`) into new worktrees only when the repo commits a
   `.worktreeinclude`; this repo carries one. Do not add project
