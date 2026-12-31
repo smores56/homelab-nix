@@ -24,13 +24,14 @@ import subprocess
 import sys
 import tomllib
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 DEFAULT_SOURCE_REPO = "smores56/ai-sdlc-state"
 ESTATE_PREFIX = "sdlc"
 CUSTOM_TYPES = "design,claim,idea"
+MAX_TITLE_CHARS = 255
 
 # (beads status, extra labels, close reason)
 STATUS_TRANSITIONS: dict[str, tuple[str, tuple[str, ...], str | None]] = {
@@ -139,6 +140,12 @@ def map_status(status: str) -> tuple[str, tuple[str, ...], str | None]:
         return STATUS_TRANSITIONS[status]
     except KeyError as exc:
         raise MigrationError(f"unknown legacy status: {status!r}") from exc
+
+
+def fit_title(title: str) -> str:
+    if len(title) <= MAX_TITLE_CHARS:
+        return title
+    return title[: MAX_TITLE_CHARS - 1].rstrip() + "…"
 
 
 def require_title(frontmatter: dict[str, Any], path: Path) -> str:
@@ -262,6 +269,10 @@ def build_plan(root: Path, source_repo: str = DEFAULT_SOURCE_REPO) -> MigrationP
         if spec.key in keys:
             raise MigrationError(f"duplicate legacy id: {spec.key}")
         keys.add(spec.key)
+        if len(spec.title) > MAX_TITLE_CHARS:
+            metadata = dict(spec.metadata)
+            metadata["legacy_title"] = spec.title
+            spec = replace(spec, title=fit_title(spec.title), metadata=metadata)
         beads.append(spec)
 
     for design_dir in _design_dirs(root):
