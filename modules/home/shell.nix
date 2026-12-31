@@ -1,4 +1,4 @@
-{ ... }:
+{ inputs, ... }:
 {
   flake.modules.homeManager.shell =
     { config, lib, pkgs, ... }:
@@ -24,6 +24,8 @@
     {
       xdg.configFile."home-manager/flake.nix".source =
         config.lib.file.mkOutOfStoreSymlink "${checkout}/flake.nix";
+
+      home.packages = [ pkgs.ghq ];
 
       home.sessionPath = [
         "${home}/.local/bin"
@@ -92,13 +94,13 @@
           s = "sdlc list";
           d = "home-manager switch";
           dc = "cd ~/Repos/github.com/smores56/homelab-nix";
-          gw = "git worktree";
+          gc = "ghq get";
           copy = "fish_clipboard_copy";
           paste = "fish_clipboard_paste";
           ef = ''fd -t f | fzf | read f; and $EDITOR $f'';
           et = ''rg -n . | fzf -d : --nth 3.. | string replace -r '^([^:]+:\d+):.*' '$1' | read f; and $EDITOR $f'';
-          w = ''printf "%s\n" root (path basename .worktrees/* 2>/dev/null) | fzf | read -l w; and c (test "$w" = root; and echo .; or echo .worktrees/$w)'';
-          r = ''for d in ~/Repos/*/*/*/; set d (path normalize $d); printf "%s\t%s\n" (path basename $d) $d; end | fzf --with-nth 1 | read f; and c (string split -f2 \t $f)'';
+          w = "wt switch";
+          r = ''ghq list -p | fzf | read -l dir; and test -n "$dir"; and cd "$dir"'';
           sm = "ssh smortress -t fish";
           sn = "ssh smoresnet -t fish";
           a = "opencode";
@@ -156,21 +158,6 @@
             '';
           };
 
-          gc = {
-            description = "clone a repository under the repositories root";
-            body = ''
-              if test (count $argv) -ne 1
-                echo 'usage: gc owner/repo' >&2
-                return 2
-              end
-              set -l parts (string split / -- $argv[1])
-              if test (count $parts) -ne 2
-                echo 'usage: gc owner/repo' >&2
-                return 2
-              end
-              gh repo clone $argv[1] ${home}/Repos/github.com/$argv[1]
-            '';
-          };
         };
 
         shellInit = ''
@@ -195,6 +182,15 @@
         '';
       };
 
+      programs.worktrunk = {
+        enable = true;
+        enableFishIntegration = true;
+        settings = {
+          worktree-path = ".worktrees/{{ branch | sanitize }}";
+          post-start = "wt step copy-ignored --require-include";
+        };
+      };
+
       programs.zoxide = {
         enable = true;
         options = [ "--cmd" "c" ];
@@ -203,5 +199,51 @@
         enableZshIntegration = false;
         enableNushellIntegration = false;
       };
+    };
+
+  perSystem = { pkgs, ... }:
+    let
+      lib = inputs.nixpkgs.lib;
+      home = inputs.self.homeConfigurations.smorespro.config;
+      abbrs = home.programs.fish.shellAbbrs;
+      wrapperFile = pkgs.writeText "home-opencode-bash" home.xdg.configFile."shell/opencode/bash".text;
+      require = cond: message: if cond then null else message;
+      errors = lib.filter (x: x != null) [
+        (require (home.programs.git.settings.ghq.root == "~/Repos") "Home Manager git config lacks ghq.root = ~/Repos")
+        (require (home.programs.git.settings.smores.reposRoot == "~/Repos") "Home Manager smores.reposRoot drifted from ghq.root")
+        (require (home.programs.git.settings.push.autoSetupRemote == true) "Home Manager git config lacks push.autoSetupRemote")
+        (require (lib.any (p: lib.getName p == "ghq") home.home.packages) "ghq is not in Home Manager packages")
+        (require (lib.any (p: lib.getName p == "worktrunk") home.home.packages) "worktrunk is not in Home Manager packages")
+        (require home.programs.worktrunk.enable "Worktrunk is not enabled")
+        (require home.programs.worktrunk.enableFishIntegration "Worktrunk fish integration is not enabled")
+        (require (home.programs.worktrunk.settings."worktree-path" == ".worktrees/{{ branch | sanitize }}") "Worktrunk worktree-path is wrong")
+        (require (home.programs.worktrunk.settings."post-start" == "wt step copy-ignored --require-include") "Worktrunk post-start hook is wrong")
+        (require (abbrs.gc == "ghq get") "fish gc abbreviation is not ghq get")
+        (require (abbrs.w == "wt switch") "fish w abbreviation is not wt switch")
+        (require (lib.hasInfix "ghq list -p | fzf" abbrs.r && lib.hasInfix "test -n" abbrs.r) "fish r abbreviation is not a guarded ghq list | fzf jump")
+        (require (!(abbrs ? gw)) "fish gw abbreviation still exists")
+        (require (!(home.programs.fish.functions ? gc)) "custom gc fish function still exists")
+        (require (home.programs.opencode.settings.worktree.directory == ".worktrees") "laptop OpenCode worktree directory is wrong")
+        (require (lib.hasInfix ''if command -v wt >/dev/null 2>&1; then eval \"\$(wt config shell init bash)\"; fi'' (builtins.readFile wrapperFile)) "laptop OpenCode wrapper lacks guarded Worktrunk integration")
+        (require (lib.hasInfix ".env*" (builtins.readFile ../../.worktreeinclude)) ".worktreeinclude lacks .env*")
+        (require (lib.hasInfix ".direnv/" (builtins.readFile ../../.worktreeinclude)) ".worktreeinclude lacks .direnv/")
+        (require (lib.hasInfix ".env*" (builtins.readFile ../../.gitignore)) ".gitignore does not ignore .env*")
+      ];
+    in
+    {
+      checks.home-repo-tooling =
+        if errors != [ ] then throw "home-repo-tooling: ${lib.concatStringsSep "; " errors}"
+        else pkgs.runCommand "check-home-repo-tooling" { } ''
+          set -eu
+          mkdir -p fakebin
+          cat > fakebin/wt <<EOF
+          #!${pkgs.bash}/bin/bash
+          printf '%s\n' 'wt() { echo integrated; }'
+          EOF
+          chmod +x fakebin/wt
+          got=$(HOME=$PWD/home PATH=$PWD/fakebin:${pkgs.bash}/bin ${pkgs.bash}/bin/bash ${wrapperFile} -c 'wt')
+          test "$got" = integrated
+          touch $out
+        '';
     };
 }

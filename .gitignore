@@ -18,6 +18,9 @@
 *.dec.yaml
 *.agekey
 
+# Local env files, copied into worktrees through .worktreeinclude
+.env*
+
 # Python bytecode
 __pycache__/
 *.pyc

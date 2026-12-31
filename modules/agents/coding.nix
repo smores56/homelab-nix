@@ -41,6 +41,24 @@ let
           UserKnownHostsFile ~/.ssh/known_hosts
     '';
 
+  guestGitConfigText = ''
+    [core]
+        excludesfile = ~/.config/git/ignore
+    [ghq]
+        root = ~/Repos
+    [init]
+        defaultBranch = main
+  '';
+
+  guestGitIgnoreText = ''
+    .worktrees/
+  '';
+
+  guestWorktrunkConfigText = ''
+    worktree-path = ".worktrees/{{ branch | sanitize }}"
+    post-start = "wt step copy-ignored --require-include"
+  '';
+
   prepareText =
     pkgs: cfg:
     let
@@ -60,6 +78,9 @@ let
       configFile = pkgs.writeText "opencode-coding.json" (configText cfg.gatewayMcpUrl);
       agentsFile = pkgs.writeText "agent-coding-AGENTS.md" (agentsText cfg);
       sshFile = pkgs.writeText "agent-coding-ssh-config" (sshConfigText cfg);
+      gitConfigFile = pkgs.writeText "agent-coding-git-config" guestGitConfigText;
+      gitIgnoreFile = pkgs.writeText "agent-coding-git-ignore" guestGitIgnoreText;
+      worktrunkConfigFile = pkgs.writeText "agent-coding-worktrunk-config.toml" guestWorktrunkConfigText;
     in
     ''
       set -euo pipefail
@@ -67,25 +88,31 @@ let
       state=${state}
       ${installDir "0700" cfg.stateDir}
       ${installDir "0700" "${cfg.stateDir}/.config"}
+      ${installDir "0700" "${cfg.stateDir}/.config/git"}
       ${installDir "0700" "${cfg.stateDir}/.config/opencode"}
       ${installDir "0700" "${cfg.stateDir}/.config/opencode/plugins"}
+      ${installDir "0700" "${cfg.stateDir}/.config/worktrunk"}
       ${installDir "0700" "${cfg.stateDir}/.config/shell"}
       ${installDir "0700" "${cfg.stateDir}/.config/shell/opencode"}
       ${installDir "0700" "${cfg.stateDir}/.ssh"}
       ${installDir "0700" "${cfg.stateDir}/workspace"}
+      ${installDir "0700" "${cfg.stateDir}/Repos"}
       ${installDir "0700" "${cfg.stateDir}/.local"}
       ${installDir "0700" "${cfg.stateDir}/.local/bin"}
 
       install -m 0444 -o ${cfg.user} -g ${cfg.group} ${configFile} "$state/.config/opencode/opencode.json"
       install -m 0444 -o ${cfg.user} -g ${cfg.group} ${agentsFile} "$state/.config/opencode/AGENTS.md"
+      install -m 0444 -o ${cfg.user} -g ${cfg.group} ${gitConfigFile} "$state/.config/git/config"
+      install -m 0444 -o ${cfg.user} -g ${cfg.group} ${gitIgnoreFile} "$state/.config/git/ignore"
+      install -m 0444 -o ${cfg.user} -g ${cfg.group} ${worktrunkConfigFile} "$state/.config/worktrunk/config.toml"
       install -m 0555 -o ${cfg.user} -g ${cfg.group} ${./files/opencode/shell/opencode/bash} "$state/.config/shell/opencode/bash"
       install -m 0400 -o ${cfg.user} -g ${cfg.group} ${sshFile} "$state/.ssh/config"
       rm -f -- "$state/.config/opencode/service.json"
 
       rm -rf -- "$state/.config/opencode/plugins/one-coordinator"
       cp -R -- ${./files/opencode/plugins/one-coordinator} "$state/.config/opencode/plugins/one-coordinator"
-      chown -R ${owner} "$state/.config" "$state/.ssh" "$state/workspace" "$state/.local"
-      chmod -R u+rwX,go-w "$state/.config" "$state/.ssh" "$state/workspace" "$state/.local"
+      chown -R ${owner} "$state/.config" "$state/.ssh" "$state/workspace" "$state/Repos" "$state/.local"
+      chmod -R u+rwX,go-w "$state/.config" "$state/.ssh" "$state/workspace" "$state/Repos" "$state/.local"
     '';
 
   gitSetupText = ''
@@ -152,6 +179,8 @@ let
         pkgs.git
         pkgs.git-lfs
         pkgs.gh
+        pkgs.ghq
+        pkgs.worktrunk
         pkgs.openssh
         pkgs.ripgrep
         pkgs.jq
@@ -426,6 +455,7 @@ let
   parsed = builtins.fromJSON (configText cfg.gatewayMcpUrl);
   start = startText cfg cfg.package;
   agents = agentsText cfg;
+  shellWrapper = builtins.readFile ./files/opencode/shell/opencode/bash;
 in
 {
   guests.agent-coding = {
@@ -545,6 +575,23 @@ in
         "/state/agent/coding/.cache"
         "/state/agent/coding/.local/state/mise"
       ];
+      prepare = prepareText pkgs cfg;
+      shellWrapperTest = pkgs.runCommand "check-agent-coding-shell" { } ''
+        set -eu
+        mkdir -p fakebin home/.config/shell/opencode
+        cp ${./files/opencode/shell/opencode/bash} home/.config/shell/opencode/bash
+        cat > fakebin/wt <<EOF
+        #!${pkgs.bash}/bin/bash
+        printf '%s\n' 'wt() { echo integrated; }'
+        EOF
+        chmod +x fakebin/wt
+        got=$(HOME=$PWD/home PATH=$PWD/fakebin:${pkgs.bash}/bin ${pkgs.bash}/bin/bash home/.config/shell/opencode/bash -c 'wt')
+        test "$got" = integrated
+        got=$(HOME=$PWD/home PATH=${pkgs.bash}/bin ${pkgs.bash}/bin/bash home/.config/shell/opencode/bash -c 'echo ok' 2>err)
+        test "$got" = ok
+        test ! -s err
+        touch $out
+      '';
       ok =
         lib.all (x: x) [
           (cfg.port == 49374)
@@ -555,11 +602,28 @@ in
           (lib.elem "d /var/lib/state/agent/coding 0700 coding coding -" coding.systemd.tmpfiles.rules)
           (parsed.compaction.buffer == "60%")
           (parsed.experimental.home_memory == true)
+          (parsed.worktree.directory == ".worktrees")
           (parsed.mcp.servers."agent-tools".url == "http://gateway.test:18011/coding/mcp")
           (parsed.mcp.servers."agent-tools".oauth == false)
           (parsed.shell == "{env:HOME}/.config/shell/opencode/bash")
-          (lib.hasInfix "cp -R --" (prepareText pkgs cfg))
-          (lib.hasInfix "plugins/one-coordinator" (prepareText pkgs cfg))
+          (lib.hasInfix "root = ~/Repos" guestGitConfigText)
+          (lib.hasInfix "excludesfile = ~/.config/git/ignore" guestGitConfigText)
+          (lib.hasInfix "defaultBranch = main" guestGitConfigText)
+          (lib.hasInfix ".worktrees/" guestGitIgnoreText)
+          (lib.hasInfix "worktree-path = \".worktrees/{{ branch | sanitize }}\"" guestWorktrunkConfigText)
+          (lib.hasInfix "wt step copy-ignored --require-include" guestWorktrunkConfigText)
+          (lib.hasInfix "agent-coding-git-config \"$state/.config/git/config\"" prepare)
+          (lib.hasInfix "agent-coding-git-ignore \"$state/.config/git/ignore\"" prepare)
+          (lib.hasInfix "agent-coding-worktrunk-config.toml \"$state/.config/worktrunk/config.toml\"" prepare)
+          (lib.hasInfix
+            ''exec bash -c "if command -v wt >/dev/null 2>&1; then eval \"\$(wt config shell init bash)\"; fi''\n$2"''
+            shellWrapper)
+          (lib.any (p: (p.pname or "") == "ghq") coding.systemd.services.opencode-coding.path)
+          (lib.any (p: (p.pname or "") == "worktrunk") coding.systemd.services.opencode-coding.path)
+          (lib.hasInfix "/var/lib/state/agent/coding/Repos" prepare)
+          (lib.hasInfix "$state/Repos" prepare)
+          (lib.hasInfix "cp -R --" prepare)
+          (lib.hasInfix "plugins/one-coordinator" prepare)
           (lib.hasInfix "serve --hostname 0.0.0.0 --port 49374" start)
           (lib.hasInfix "OPENCODE_SERVER_PASSWORD" start)
           (lib.hasInfix "export GH_TOKEN=brokered" start)
@@ -786,5 +850,6 @@ in
         else
           throw "agents-coding check failed"
       );
+      checks.agents-coding-shell = shellWrapperTest;
     };
 }

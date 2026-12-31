@@ -2,10 +2,12 @@
 - Start from the problem, not a solution; a suspected approach is context, not the goal
 - Classify every request aloud — quick fix, investigation (read-only), or feature — and act. A feature runs research → brainstorm → [grill] → plan → approval → build → review & fix; quick fixes skip the funnel
 - Resuming: the ledger is `$AI_SDLC_STATE/features/<slug>/feature.md` with the design it targets and its tasks; agents read the tree (`sdlc status`, `sdlc check`, `sdlc dream`) and never resume from conversation memory
-- `~/Repos` is the repository root: plain clones at `~/Repos/<host>/<owner>/<repo>`; create one with `gc <owner/repo>` in an owner shell, or `git clone` when the checkout is disposable, and clone nowhere else
-- Worktrees live inside the repo at `<repo>/.worktrees/<slug>`, never beside or nested; create one with `git -C <repo> worktree add .worktrees/<slug> -b <branch> origin/main` after `git fetch`
+- `~/Repos` is the repository root: plain clones at `~/Repos/<host>/<owner>/<repo>`; create one with `ghq get <owner/repo>` (`gc` is the fish alias) in an owner shell, or `git clone` when the checkout is disposable, and clone nowhere else
+- Worktrees live inside the repo at `<repo>/.worktrees/<slug>`, never beside or nested; after `git fetch`, create one with `wt switch --create <slug> --base origin/main`, list with `wt list`, and clean up after landing with `wt remove <slug>`. OpenCode starts a fresh shell for each shell-tool call: `wt switch` changes directory only within that call, so pass the worktree path as `workdir` or chain commands with `&&`
+- A migrated branch still tracking an older `origin/smores/<name>` PR head keeps that upstream and pushes with `git push origin HEAD:smores/<name>`; new `<slug>` branches use plain `git push` (`push.autoSetupRemote` sets `origin/<slug>`)
+- Worktrunk's user-level `post-start` hook copies gitignored local files (`.env*`, `.direnv/`) into new worktrees only when the repo commits a `.worktreeinclude`; homelab-nix carries one, and project `.config/wt.toml` hooks are not added
 - Files for the human go in `~/Documents`; every other throwaway file goes in `/tmp`; write nothing else outside the repo
-- Branch shapes: `smores/<slug>` in personal repos; other repos follow their own contribution rules
+- Branch shapes: `<slug>` in personal repos; other repos follow their own contribution rules
 - `git fetch` in every worktree before working
 - Run `research` before non-trivial design and `review` before merging non-trivial changes
 - Behavior-changing work in testable code starts red: `test-driven-development` (failing test → minimal fix → refactor). Config or verification-only changes skip the loop and verify with the repo's checks
@@ -14,7 +16,7 @@
 - After opening a PR, run the `resolve-pr` skill until it is ready to merge
 - No `Co-Authored-By` trailers; publish work through the repository's normal branch flow
 - How changes land follows the repo:
-  - personal (`~/Repos/github.com/smores56/*`): quick fixes commit to `main`; features use a worktree and branch, run `review`, then squash merge to `main`, push, and remove the worktree
+  - personal (`~/Repos/github.com/smores56/*`): quick fixes commit to `main`; features use a worktree and branch, run `review`, then squash merge to `main`, push, and remove the worktree with `wt remove <slug>`
   - third-party checkouts: follow the repo's contribution rules
 
 # Loop

@@ -2,6 +2,9 @@
 {
   flake.modules.homeManager.git =
     { config, lib, pkgs, ... }:
+    let
+      reposRoot = "~/Repos";
+    in
     {
       programs.git = {
         enable = true;
@@ -52,9 +55,10 @@
             name = "Sam Mohr";
             email = "sam@sammohr.dev";
           };
+          ghq.root = reposRoot;
           smores = {
             flow = "local";
-            reposRoot = "~/Repos";
+            reposRoot = reposRoot;
             reposDepth = 3;
           };
         };

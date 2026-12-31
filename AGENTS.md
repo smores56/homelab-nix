@@ -63,12 +63,27 @@ These rules apply to everyone working in `smores56/homelab-nix`. Read
 ## Workflow
 
 - One writer per checkout. Work in a git worktree at `.worktrees/<slug>`
-  inside the repo, created from `origin/main` after `git fetch`:
-  `git worktree add .worktrees/<slug> -b smores/<slug> origin/main`.
-  Never share a worktree, and do not work in the main checkout.
-- Branch shape: `smores/<slug>`. Conventional Commits
+  inside the repo, created after `git fetch` with
+  `wt switch --create <slug> --base origin/main`; use `wt list` to list
+  worktrees and `wt remove <slug>` after landing. Never share a worktree, and
+  do not work in the main checkout.
+- Clone repositories with `ghq get <owner/repo>` on managed hosts (`gc` in
+  fish); the coding guest has no GitHub credential and uses `ghq get` or
+  `git clone` for public repos and agent-tools for private repos. Checkouts
+  live at `~/Repos/<host>/<owner>/<repo>`.
+- Branch shape: `<slug>`. Conventional Commits
   (`type(scope): description`), one task per commit, commit before running
-  the gate.
+  the gate. A migrated branch still tracking an older `origin/smores/<name>`
+  PR head keeps that upstream and pushes with
+  `git push origin HEAD:smores/<name>`; new `<slug>` branches use plain
+  `git push` (`push.autoSetupRemote` sets `origin/<slug>`).
+- OpenCode starts a fresh shell for each shell-tool call: `wt switch` changes
+  directory only within that call, so pass the worktree path as `workdir` or
+  chain commands with `&&`.
+- Worktrunk's user-level `post-start` hook copies gitignored local files
+  (`.env*`, `.direnv/`) into new worktrees only when the repo commits a
+  `.worktreeinclude`; this repo carries one. Do not add project
+  `.config/wt.toml` hooks.
 - Gate: `nix build .#all-checks`. Where a Nix daemon is available the same
   gate is `iets nix build .#all-checks`. Report the command, exit code and
   summary line; never claim green without them. Never use `--no-verify`,
