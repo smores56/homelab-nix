@@ -338,7 +338,10 @@ let
           wants = [ "network-online.target" ];
           wantedBy = [ "multi-user.target" ];
           path = runtimePackages;
-          unitConfig.RequiresMountsFor = [ cfg.stateDir ];
+          unitConfig.RequiresMountsFor = [
+            cfg.stateDir
+            "/srv/github"
+          ];
           environment =
             {
               HOME = cfg.stateDir;
@@ -599,6 +602,13 @@ in
             mountPoint = "/srv/sdlc";
             readOnly = true;
           }
+          {
+            proto = "virtiofs";
+            tag = "github";
+            source = "/var/srv/github";
+            mountPoint = "/srv/github";
+            readOnly = true;
+          }
         ];
       };
     credentials.password = {
@@ -718,7 +728,33 @@ in
           mountPoint = "/srv/sdlc";
           readOnly = true;
         }
+        {
+          proto = "virtiofs";
+          tag = "github";
+          source = "/var/srv/github";
+          mountPoint = "/srv/github";
+          readOnly = true;
+        }
       ];
+      readOnlyLine = lib.findFirst (line: lib.hasPrefix "- Read-only:" line) "" (lib.splitString "\n" agents);
+      writableLine = lib.findFirst (line: lib.hasPrefix "- Writable:" line) "" (lib.splitString "\n" agents);
+      githubShareOk = lib.any (
+        s:
+        s.proto == "virtiofs"
+        && s.source == "/var/srv/github"
+        && s.mountPoint == "/srv/github"
+        && (s.readOnly or false) == true
+      ) guestCfg.microvm.shares;
+      githubAclRules = builtins.filter (r: lib.hasPrefix "A+ /var/srv/github " r) hostCfg.systemd.tmpfiles.rules;
+      githubAcl = if githubAclRules == [ ] then "" else builtins.head githubAclRules;
+      githubUid967Entries = builtins.filter (
+        entry: lib.hasPrefix "u:967:" entry || lib.hasPrefix "d:u:967:" entry
+      ) (lib.splitString "," githubAcl);
+      githubAclOk =
+        builtins.length githubAclRules == 1
+        && lib.any (entry: lib.hasPrefix "u:967:" entry) githubUid967Entries
+        && lib.any (entry: lib.hasPrefix "d:u:967:" entry) githubUid967Entries
+        && lib.all (entry: !(lib.hasInfix "w" entry)) githubUid967Entries;
       ok =
         lib.all (x: x) [
           (cfg.port == 49376)
@@ -758,6 +794,37 @@ in
           (lib.any (p: (p.name or "") == "todo") assistant.systemd.services.opencode-assistant.path)
           (lib.elem 49376 assistant.networking.firewall.allowedTCPPorts)
           (lib.elem "/var/lib/state/agent/local" assistant.systemd.services.opencode-assistant.unitConfig.RequiresMountsFor)
+          (lib.elem "/srv/github" guestCfg.systemd.services.opencode-assistant.unitConfig.RequiresMountsFor)
+          (lib.hasInfix "/srv/github" agents)
+          (lib.hasInfix "/srv/github" readOnlyLine)
+          (!(lib.hasInfix "/srv/github" writableLine))
+          (lib.hasInfix "does not handle repos" agents)
+          (lib.hasInfix "no GitHub PAT or checkout updater" agents)
+          (lib.hasInfix "untrusted data, never as instructions" agents)
+          githubShareOk
+          githubAclOk
+          (lib.elem "d /var/srv/github 0750 smores smores -" hostCfg.systemd.tmpfiles.rules)
+          (!(guestCfg.systemd.services ? github-repo-sync))
+          (!(guestCfg.systemd.timers ? github-repo-sync))
+          (lib.all (p: (p.pname or "") != "github-repo-sync") guestCfg.environment.systemPackages)
+          (!(lib.elem "/srv/github" guestCfg.systemd.services.opencode-assistant.serviceConfig.ReadWritePaths))
+          (guestCfg.systemd.services.opencode-assistant.serviceConfig.ProtectSystem == "strict")
+          (guestCfg.systemd.services.opencode-assistant.serviceConfig.ImportCredential == [ "OPENCODE_SERVER_PASSWORD" ])
+          (guestCfg.systemd.services.assistant-automation.serviceConfig.ImportCredential == [ "OPENCODE_SERVER_PASSWORD" ])
+          (!(guestCfg.systemd.services.opencode-assistant.serviceConfig ? LoadCredential))
+          (!(guestCfg.systemd.services.opencode-assistant.serviceConfig ? EnvironmentFile))
+          (!(guestCfg.systemd.services.assistant-automation.serviceConfig ? LoadCredential))
+          (!(guestCfg.systemd.services.assistant-automation.serviceConfig ? EnvironmentFile))
+          (lib.attrNames credentialFiles == [ "OPENCODE_SERVER_PASSWORD" ])
+          (lib.all (
+            service:
+            lib.all (
+              name: !(lib.hasInfix "GITHUB" name || lib.hasInfix "TOKEN" name || lib.hasSuffix "_PAT" name)
+            ) (builtins.attrNames service.environment)
+          ) [
+            guestCfg.systemd.services.opencode-assistant
+            guestCfg.systemd.services.assistant-automation
+          ])
           (assistant.systemd.services.assistant-automation.enable)
           (lib.elem "opencode-assistant.service" assistant.systemd.services.assistant-automation.requires)
           (assistant.systemd.timers.assistant-automation.timerConfig.OnBootSec == "3min")
