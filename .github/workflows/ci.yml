@@ -5,7 +5,6 @@ on:
   push:
     branches:
       - main
-  merge_group:
 
 permissions:
   contents: read
@@ -18,6 +17,11 @@ jobs:
   build:
     name: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CACHE_WRITE: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && github.triggering_actor != 'dependabot[bot]') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,6 +50,49 @@ jobs:
 
       - name: Run Nix checks
         run: iets nix build .#all-checks
+
+      - name: Require cache write configuration
+        if: env.CACHE_WRITE == 'true'
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ vars.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ vars.TS_AUDIENCE }}
+          CACHE_SSH_KEY: ${{ secrets.CACHE_SSH_KEY }}
+          CACHE_PUSH_SIGNING_KEY: ${{ secrets.CACHE_PUSH_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${TS_OAUTH_CLIENT_ID}" || { echo "missing repository variable TS_OAUTH_CLIENT_ID" >&2; exit 1; }
+          test -n "${TS_AUDIENCE}" || { echo "missing repository variable TS_AUDIENCE" >&2; exit 1; }
+          test -n "${CACHE_SSH_KEY}" || { echo "missing repository secret CACHE_SSH_KEY" >&2; exit 1; }
+          test -n "${CACHE_PUSH_SIGNING_KEY}" || { echo "missing repository secret CACHE_PUSH_SIGNING_KEY" >&2; exit 1; }
+
+      - name: Connect to tailnet for cache write
+        if: env.CACHE_WRITE == 'true'
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:ci
+          ping: smortress.stonecat-jazz.ts.net
+
+      - name: Push build closure to cache
+        if: env.CACHE_WRITE == 'true'
+        env:
+          CACHE_SSH_KEY: ${{ secrets.CACHE_SSH_KEY }}
+          CACHE_PUSH_SIGNING_KEY: ${{ secrets.CACHE_PUSH_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${CACHE_SSH_KEY}"
+          test -n "${CACHE_PUSH_SIGNING_KEY}"
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${CACHE_SSH_KEY}" > "${HOME}/.ssh/cache"
+          chmod 0600 "${HOME}/.ssh/cache"
+          printf '%s\n' "${CACHE_PUSH_SIGNING_KEY}" > "${HOME}/.ssh/cache-push-signing-key"
+          chmod 0600 "${HOME}/.ssh/cache-push-signing-key"
+          printf '%s\n' 'smortress.stonecat-jazz.ts.net ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHm1NwmLTRi0pNM5g6FUX0IF8BXVVm3QfJ/eRSIXrydN' > "${HOME}/.ssh/known_hosts"
+          chmod 0600 "${HOME}/.ssh/known_hosts"
+          nix store sign --key-file "${HOME}/.ssh/cache-push-signing-key" --recursive ./result
+          NIX_SSHOPTS="-i ${HOME}/.ssh/cache -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=${HOME}/.ssh/known_hosts -o StrictHostKeyChecking=yes" \
+            nix copy --to ssh-ng://nix-ssh@smortress.stonecat-jazz.ts.net ./result
 
   zizmor:
     name: zizmor

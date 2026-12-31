@@ -155,9 +155,14 @@ programs can read it.
 
 The flow is pull request CI, merge to `main`, then comin on every machine:
 
-1. **CI:** GitHub CI builds the checks for a pull request; the required
-   `check` status must pass before merge. Tests are Nix builds, so unchanged
-   inputs are skipped. Dependabot bumps flake inputs and GitHub Actions.
+1. **CI:** GitHub CI installs Nix with `https://cache.sammohr.dev` as a
+   substituter and builds the checks for a pull request; the required
+   `check` status must pass before merge. Same-repository PRs not triggered
+   by Dependabot and `main` pushes also join the tailnet as ephemeral
+   `tag:ci` nodes and push the signed `all-checks` closure into the server
+   store through `nix.sshServe`, so Harmonia can sign and serve it. Tests are
+   Nix builds, so unchanged inputs are skipped. Dependabot bumps flake inputs
+   and GitHub Actions.
 2. **Merge to `main`:** no `deploy` branch, builder timer or custom update
    service.
 3. **comin:** each NixOS host runs comin following `main`, builds locally
@@ -225,10 +230,25 @@ hosts run `nix.gc` weekly with `--delete-older-than 14d`, and their Home
 Manager profiles expire generations older than 14 days weekly without running
 a second store collector. The timer deletes profile generations older than
 the cutoff (including comin generations) while keeping each active
-generation, then collects unreachable store paths. Build paths not referenced
-by a retained system or Home Manager generation are not GC-rooted and
-disappear at the next weekly collection. DNS stays in OpenTofu outside this
-flake.
+generation, then collects unreachable store paths. CI-only cache paths are
+not GC-rooted, so they disappear at the next weekly collection unless
+referenced by a retained system or Home Manager generation. DNS stays in
+OpenTofu outside this flake.
+
+CI cache writes require setup outside the flake: a Tailscale federated OIDC
+trust credential with the GitHub Actions issuer, subject
+`repo:smores56@22140449/homelab-nix@1515949391:*`, `auth_keys` write scope,
+and tag `tag:ci`, whose client ID and audience are repository variables
+`TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE`; a tailnet policy granting only
+`tag:ci` to `smortress:22`; and repository secrets `CACHE_SSH_KEY` and
+`CACHE_PUSH_SIGNING_KEY`. The SSH public key and Nix push signing public key
+are committed in `modules/system/cache.nix`; rotate either by changing the
+GitHub secret and matching public key in one change. `nix-ssh` is not a
+trusted Nix user: CI signs every pushed path with the push key, which
+smortress trusts in `trusted-public-keys`. Fork and Dependabot runs build
+without write credentials; the workflow has no merge-queue trigger because
+merge-group runs execute pull-request workflow code with base-repository
+credentials.
 
 ## Status
 
