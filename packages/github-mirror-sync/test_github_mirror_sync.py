@@ -519,6 +519,115 @@ os.execv(real, [real, *sys.argv[1:]])
         self.assertEqual(fetch_alpha, 1)
         self.assertIn("dropping duplicate trigger", completed.stderr)
 
+    def test_acl_repair_runs_after_successful_mirror_update(self) -> None:
+        self._create_upstream("alpha")
+        self._write_trigger("alpha")
+        log = self.root / "acl-repair.log"
+        repair = self.root / "acl-repair"
+        repair.write_text(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ACL_REPAIR_LOG\"\n",
+            encoding="utf-8",
+        )
+        repair.chmod(0o755)
+        completed = self._run_sync(
+            GITHUB_MIRROR_ACL_REPAIR=str(repair),
+            GITHUB_MIRROR_ACL_TARGET="/var/srv/github",
+            GITHUB_MIRROR_ACL_MARKER="/var/srv/github/.github-acl-repair.marker",
+            GITHUB_MIRROR_ACL_EXTRA_USER="github-mirror",
+            ACL_REPAIR_LOG=str(log),
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(
+            log.read_text(encoding="utf-8").splitlines(),
+            ["/var/srv/github", "/var/srv/github/.github-acl-repair.marker", "github-mirror"],
+        )
+
+    def test_acl_repair_runs_once_for_multi_repo_batch(self) -> None:
+        self._create_upstream("alpha")
+        self._create_upstream("beta")
+        self._write_trigger("alpha")
+        self._write_trigger("beta")
+        log = self.root / "acl-repair.log"
+        repair = self.root / "acl-repair"
+        repair.write_text(
+            "#!/bin/sh\nprintf 'run\\n' >> \"$ACL_REPAIR_LOG\"\n",
+            encoding="utf-8",
+        )
+        repair.chmod(0o755)
+        completed = self._run_sync(
+            GITHUB_MIRROR_ACL_REPAIR=str(repair),
+            GITHUB_MIRROR_ACL_TARGET="/var/srv/github",
+            GITHUB_MIRROR_ACL_MARKER="/var/srv/github/.github-acl-repair.marker",
+            ACL_REPAIR_LOG=str(log),
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(log.read_text(encoding="utf-8").splitlines(), ["run"])
+
+    def test_acl_repair_failure_marks_sync_failed_after_consuming_trigger(self) -> None:
+        self._create_upstream("alpha")
+        trigger = self._write_trigger("alpha")
+        marker = self.root / "github-acl.marker"
+        pending = self.root / "github-acl.marker.pending"
+        repair = self.root / "acl-repair-fail"
+        repair.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        repair.chmod(0o755)
+        completed = self._run_sync(
+            GITHUB_MIRROR_ACL_REPAIR=str(repair),
+            GITHUB_MIRROR_ACL_TARGET=str(self.root),
+            GITHUB_MIRROR_ACL_MARKER=str(marker),
+            GITHUB_MIRROR_ATTEMPTS="2",
+        )
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("failed to repair GitHub ACLs after mirror sync", completed.stderr)
+        self.assertIn("ACL repair failed", completed.stderr)
+        self.assertNotIn("attempt 2/2", completed.stderr)
+        self.assertFalse(trigger.exists())
+        self.assertTrue((self.mirror_root / "alpha" / "repository").is_dir())
+        self.assertTrue(pending.exists())
+
+        repair.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        retried = self._run_sync(
+            GITHUB_MIRROR_ACL_REPAIR=str(repair),
+            GITHUB_MIRROR_ACL_TARGET=str(self.root),
+            GITHUB_MIRROR_ACL_MARKER=str(marker),
+        )
+        self.assertEqual(retried.returncode, 0, retried.stderr)
+        self.assertFalse(pending.exists())
+
+    def test_acl_repair_timeout_kills_process_group(self) -> None:
+        sys.path.insert(0, str(self.libexec))
+        import github_mirror_sync
+
+        pid_file = self.root / "acl-child.pid"
+        repair = self._write_exe(
+            self.root / "acl-hang",
+            f"#!{sys.executable}\n"
+            "import os, time\n"
+            "child = os.fork()\n"
+            "if child == 0:\n"
+            "    time.sleep(30)\n"
+            "    os._exit(0)\n"
+            f"open({str(pid_file)!r}, 'w').write(str(child))\n"
+            "time.sleep(30)\n",
+        )
+        with self.assertRaisesRegex(github_mirror_sync.MirrorError, "timed out"):
+            github_mirror_sync.repair_acl(
+                str(repair),
+                "/var/srv/github",
+                "/var/srv/github/.github-acl-repair.marker",
+                timeout=0.5,
+            )
+        child = int(pid_file.read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("ACL repair timeout left a child process alive")
+
     def test_run_budget_still_drops_repo_after_bounded_failed_attempts(self) -> None:
         trigger = self._write_trigger("alpha")
         completed = self._run_sync(

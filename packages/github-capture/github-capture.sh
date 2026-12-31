@@ -18,16 +18,45 @@ out=$root/github
 manifest=$out/manifest.json
 mountinfo=${GITHUB_CAPTURE_MOUNTINFO:-/proc/self/mountinfo}
 owner=${GITHUB_OWNER:-smores56}
+acl_repair=${GITHUB_CAPTURE_ACL_REPAIR:-}
+acl_target=${GITHUB_CAPTURE_ACL_TARGET:-$root}
+acl_marker=${GITHUB_CAPTURE_ACL_MARKER:-$acl_target/.github-acl-repair.marker}
+acl_extra_user=${GITHUB_CAPTURE_ACL_EXTRA_USER:-}
 
 tool=${GITHUB_CAPTURE_PATH:-}
 version_file=${GITHUB_CAPTURE_VERSION_FILE:-}
 stat_bin=${GITHUB_CAPTURE_STAT:-stat}
 token_file=${GITHUB_CAPTURE_TOKEN_FILE:-${CREDENTIALS_DIRECTORY:-/run/secrets}/github-token}
+log=
+tmp_manifest=
+repair_on_failure=0
 
 fail() {
   echo "github-capture: $*" >&2
   exit 1
 }
+
+repair_acl() {
+  [[ -n $acl_repair ]] || return 0
+  [[ -d $acl_target ]] || return 0
+  if [[ -n $acl_extra_user ]]; then
+    "$acl_repair" "$acl_target" "$acl_marker" "$acl_extra_user"
+  else
+    "$acl_repair" "$acl_target" "$acl_marker"
+  fi
+}
+
+cleanup() {
+  local status=$?
+  trap - EXIT
+  [[ -n $log ]] && rm -f -- "$log"
+  [[ -n $tmp_manifest ]] && rm -f -- "$tmp_manifest"
+  if ((status != 0 && repair_on_failure)); then
+    repair_acl || echo "github-capture: ACL repair failed after capture failure" >&2
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
 
 # Exact field-5 match, like the old zfs-ready guard: a directory that merely
 # exists at the mountpoint is how the archive would be written into the root
@@ -72,6 +101,7 @@ if [[ -z $token ]]; then
   fail "token file $token_file is empty"
 fi
 
+repair_on_failure=1
 install -d -m 0700 "$out/repositories"
 
 # The tool's version is content of the package; a manifest that cannot name the
@@ -93,7 +123,6 @@ redact() {
 }
 
 log=$(mktemp)
-trap 'rm -f "$log"' EXIT
 
 # A fine-grained token has its own flag: the tool sends `-t` as classic basic
 # auth and `-f` as a bearer token, and a github_pat_ value sent the wrong way is
@@ -205,7 +234,6 @@ if ((count == 0)); then
 fi
 
 tmp_manifest=$(mktemp "$manifest.XXXXXX")
-trap 'rm -f "$log" "$tmp_manifest"' EXIT
 {
   printf '{\n'
   printf '  "schema_version": 1,\n'
@@ -254,6 +282,8 @@ then
 fi
 
 mv -f "$tmp_manifest" "$manifest"
-rm -f "$log"
-trap - EXIT
+tmp_manifest=
+repair_acl || fail "ACL repair failed after capturing the mirrors"
+rm -f -- "$log"
+log=
 echo "github-capture: captured $count repositories into $out"
