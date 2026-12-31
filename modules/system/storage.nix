@@ -48,7 +48,6 @@ let
         { path = "/var/lib/state/syncthing/config"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/syncthing/versions"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/beszel"; mode = "0750"; user = "root"; group = "root"; }
-        { path = "/var/lib/state/navidrome"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/collectors"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/collectors/mbsync"; mode = "0750"; user = "1000"; group = "1000"; }
         { path = "/var/lib/state/collectors/vdirsyncer"; mode = "0750"; user = "1000"; group = "1000"; }

@@ -1,4 +1,4 @@
-{ config, inputs, ... }:
+{ config, inputs, lib, ... }:
 let
   g = config.guests.navidrome;
 
@@ -49,11 +49,32 @@ let
       users.users.navidrome.uid = 1000;
       users.groups.navidrome.gid = 1000;
     };
+
+  hostModule = {
+    homelab.storage.stateDirs = [
+      {
+        path = "/var/lib/state/navidrome";
+        mode = "0750";
+        user = "1000";
+        group = "1000";
+      }
+    ];
+    homelab.backups.jobs.music = {
+      sources = [ "/raw/music" "/state/navidrome" ];
+    };
+    homelab.tailscaleServe.routes = [
+      {
+        service = "svc:navidrome";
+        target = "http://10.0.0.3:4533";
+      }
+    ];
+  };
 in
 {
   guests.navidrome = {
     address = "10.0.0.3";
     port = 4533;
+    inherit hostModule;
     module = guestModule;
   };
 
@@ -72,6 +93,7 @@ in
           ];
         };
         cfg = guest.config;
+        hostCfg = inputs.self.nixosConfigurations.smortress.config;
       in
       assert cfg.services.navidrome.enable;
       assert cfg.services.navidrome.settings.Address == "0.0.0.0";
@@ -84,6 +106,11 @@ in
       assert cfg.users.users.navidrome.uid == 1000;
       assert cfg.users.groups.navidrome.gid == 1000;
       assert builtins.filter (a: !a.assertion) cfg.assertions == [ ];
+      assert builtins.elem "d /var/lib/state/navidrome 0750 1000 1000 -" hostCfg.systemd.tmpfiles.rules;
+      assert hostCfg.services.restic.backups.music-r2.paths == [ "/raw/music" "/state/navidrome" ];
+      assert lib.any (
+        r: r.service == "svc:navidrome" && r.target == "http://10.0.0.3:4533"
+      ) hostCfg.homelab.tailscaleServe.routes;
       pkgs.runCommand "check-service-navidrome" { } "touch $out";
   };
 }

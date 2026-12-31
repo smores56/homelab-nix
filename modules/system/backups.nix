@@ -44,12 +44,6 @@ let
     beszel = {
       sources = [ "/state/beszel" ];
     };
-    music = {
-      sources = [ "/raw/music" "/state/navidrome" ];
-    };
-    wallpapers = {
-      sources = [ "/raw/wallpapers" ];
-    };
     github = {
       sources = [ "/raw/github" ];
     };

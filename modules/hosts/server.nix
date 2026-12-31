@@ -193,16 +193,8 @@
               target = "http://10.0.0.2:2283";
             }
             {
-              service = "svc:navidrome";
-              target = "http://10.0.0.3:4533";
-            }
-            {
               service = "svc:dashboard";
               target = "http://10.0.0.6:8090";
-            }
-            {
-              service = "svc:wallpapers";
-              target = "http://10.0.0.4:8485";
             }
             {
               service = "svc:root-access";

@@ -40,12 +40,24 @@ let
       users.groups.caddy.gid = lib.mkForce 1001;
       systemd.services.caddy.unitConfig.RequiresMountsFor = [ "/srv/wallpapers" ];
     };
+
+  hostModule = {
+    homelab.backups.jobs.wallpapers = {
+      sources = [ "/raw/wallpapers" ];
+    };
+    homelab.tailscaleServe.routes = [
+      {
+        service = "svc:wallpapers";
+        target = "http://10.0.0.4:8485";
+      }
+    ];
+  };
 in
 {
   config = lib.mkMerge [
     {
       guests.wallpapers = {
-        inherit address port;
+        inherit address port hostModule;
         domain = "wallpapers.sammohr.dev";
         # The share is owned by uid/gid 1001 (smores on the server) and Caddy
         # itself is pinned to that id; no separate guest-named account is
@@ -72,6 +84,7 @@ in
             };
             cfg = guest.config;
             vhost = cfg.services.caddy.virtualHosts."http://:8485";
+            hostCfg = inputs.self.nixosConfigurations.smortress.config;
           in
           assert cfg.services.caddy.enable;
           assert cfg.services.caddy.enableReload == false;
@@ -81,6 +94,10 @@ in
           assert cfg.users.users.caddy.uid == 1001;
           assert cfg.users.groups.caddy.gid == 1001;
           assert builtins.filter (a: !a.assertion) cfg.assertions == [ ];
+          assert hostCfg.services.restic.backups.wallpapers-r2.paths == [ "/raw/wallpapers" ];
+          assert lib.any (
+            r: r.service == "svc:wallpapers" && r.target == "http://10.0.0.4:8485"
+          ) hostCfg.homelab.tailscaleServe.routes;
           pkgs.runCommand "check-service-wallpapers" { } "touch $out";
       };
     }
